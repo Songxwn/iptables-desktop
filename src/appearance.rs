@@ -8,8 +8,8 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    pub(crate) fn path() -> Option<PathBuf> {
-        let root = if cfg!(windows) {
+    fn root() -> Option<PathBuf> {
+        Some(if cfg!(windows) {
             PathBuf::from(env::var_os("APPDATA")?)
         } else if cfg!(target_os = "macos") {
             PathBuf::from(env::var_os("HOME")?).join("Library/Application Support")
@@ -17,13 +17,22 @@ impl Preferences {
             env::var_os("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
                 .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".config")))?
-        };
-        Some(root.join("NAT-Desk/appearance.conf"))
+        })
+    }
+
+    pub(crate) fn path() -> Option<PathBuf> {
+        Some(Self::root()?.join("iptables-config-tool/appearance.conf"))
+    }
+
+    /// Older builds stored settings under `NAT-Desk`; keep reading them until resaved.
+    pub(crate) fn legacy_path() -> Option<PathBuf> {
+        Some(Self::root()?.join("NAT-Desk/appearance.conf"))
     }
 
     pub fn load() -> Self {
         let data = Self::path()
             .and_then(|p| fs::read_to_string(p).ok())
+            .or_else(|| Self::legacy_path().and_then(|p| fs::read_to_string(p).ok()))
             .unwrap_or_default();
         Self {
             english: data.lines().any(|s| s == "language=en"),
@@ -141,7 +150,7 @@ impl Preferences {
                 p.line_segment([tip - vec2(20., 0.) * sign, tip], stroke);
                 p.line_segment([tip, tip - vec2(5., 5.) * sign], stroke);
             }
-            ui.label(RichText::new("NAT Desk").size(24.).strong());
+            ui.label(RichText::new("iptables-config-tool").size(21.).strong());
             ui.weak(concat!("v", env!("CARGO_PKG_VERSION")));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let light = self.t("浅色", "Light");

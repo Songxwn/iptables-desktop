@@ -1,6 +1,6 @@
 [package]
-name = "iptables-desktop"
-version = "0.6.0"
+name = "iptables-config-tool"
+version = "0.7.0"
 edition = "2021"
 
 [dependencies]
@@ -17,3 +17,6 @@ getrandom = "0.3"
 
 [profile.release]
 strip = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

@@ -31,6 +31,7 @@ pub struct Connection {
 pub struct Request {
     args: Vec<String>,
     command: String,
+    script: String,
     interactive: bool,
 }
 
@@ -112,6 +113,7 @@ impl Connection {
         Ok(Request {
             args,
             command,
+            script,
             interactive: self.auth != Auth::Agent,
         })
     }
@@ -122,12 +124,8 @@ impl Request {
         &self.command
     }
 
-    pub fn preview(&self, heading: &str) -> String {
-        format!(
-            "ssh {}\n\n{heading}\n{}",
-            shell_words::join(&self.args),
-            self.command
-        )
+    pub fn preview(&self) -> &str {
+        &self.script
     }
 
     pub fn run(self, password: zeroize::Zeroizing<String>) -> Result<(String, String), String> {
@@ -222,6 +220,10 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair[0] == "-i" && pair[1] == c.key));
             assert_eq!(key.command(), original.command());
+            // Confirmation shows only what runs on the server, never local ssh options.
+            assert!(original.preview().contains("iptables -t nat -S"));
+            assert!(!original.preview().contains("-oStrictHostKeyChecking"));
+            assert!(!original.preview().contains("ssh "));
         }
     }
 

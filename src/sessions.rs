@@ -45,15 +45,39 @@ impl Sessions {
     }
 
     pub fn load() -> Self {
-        match Self::path()
-            .and_then(fs::read)
-            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
-        {
+        let current = Self::path().and_then(fs::read);
+        let bytes = match current {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                match Preferences::legacy_path()
+                    .map(|p| p.with_file_name("sessions.json"))
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+                    .and_then(fs::read)
+                {
+                    Ok(bytes) => bytes,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::default(),
+                    Err(e) => {
+                        return Self {
+                            blocked: true,
+                            error: Some(e.to_string()),
+                            ..Default::default()
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                return Self {
+                    blocked: true,
+                    error: Some(e.to_string()),
+                    ..Default::default()
+                }
+            }
+        };
+        match serde_json::from_slice(&bytes).map_err(io::Error::other) {
             Ok(items) => Self {
                 items,
                 ..Default::default()
             },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
             Err(e) => Self {
                 blocked: true,
                 error: Some(e.to_string()),

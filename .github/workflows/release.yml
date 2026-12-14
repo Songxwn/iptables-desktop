@@ -23,7 +23,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       TARGET: ${{ matrix.target }}
-      NAME: NAT-Desk-${{ matrix.platform }}-${{ matrix.arch }}
+      NAME: iptables-config-tool-${{ matrix.platform }}-${{ matrix.arch }}
     defaults:
       run:
         shell: bash
@@ -51,29 +51,36 @@ jobs:
         run: |
           mkdir package
           cp README.md FONT-LICENSE.txt package/
-          bin="target/$TARGET/release/iptables-desktop"
+          bin="target/$TARGET/release/iptables-config-tool"
           case "$RUNNER_OS" in
             Windows)
-              cp "$bin.exe" package/NAT-Desk.exe
+              cp "$bin.exe" package/iptables-config-tool.exe
               pwsh -NoProfile -Command 'Compress-Archive -Path package/* -DestinationPath "$env:NAME.zip"'
               ;;
             macOS)
-              app='package/NAT Desk.app/Contents'
-              mkdir -p "$app/MacOS"
-              cp "$bin" "$app/MacOS/iptables-desktop"
+              app='package/iptables-config-tool.app/Contents'
+              mkdir -p "$app/MacOS" "$app/Resources"
+              cp "$bin" "$app/MacOS/iptables-config-tool"
               cp Info.plist "$app/Info.plist"
-              codesign --force --sign - 'package/NAT Desk.app'
+              iconutil -c icns assets/AppIcon.iconset -o "$app/Resources/AppIcon.icns"
+              codesign --force --sign - 'package/iptables-config-tool.app'
               ditto -c -k package "$NAME.zip"
               ;;
             Linux)
               cp "$bin" package/
+              cp iptables-config-tool.desktop package/
+              for pair in 16:16x16 32:32x32 64:64x64 128:128x128 256:256x256 512:512x512; do
+                dir="package/share/icons/hicolor/${pair#*:}/apps"
+                mkdir -p "$dir"
+                cp "assets/AppIcon.iconset/icon_${pair%%:*}x${pair%%:*}.png" "$dir/iptables-config-tool.png"
+              done
               tar -czf "$NAME.tar.gz" -C package .
               ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.NAME }}
-          path: NAT-Desk-*.*
+          path: iptables-config-tool-*.*
           if-no-files-found: error
   publish:
     needs: build
@@ -92,5 +99,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(find . -type f | wc -l)" -eq 5
-          sha256sum NAT-Desk-* > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes NAT-Desk-* SHA256SUMS.txt
+          sha256sum iptables-config-tool-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes iptables-config-tool-* SHA256SUMS.txt

@@ -60,18 +60,27 @@ mod tests {
     }
 }
 
+fn app_icon() -> std::sync::Arc<egui::IconData> {
+    std::sync::Arc::new(
+        eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+            .expect("bundled application icon is valid PNG"),
+    )
+}
+
 fn main() -> eframe::Result {
     if std::env::var_os("NAT_DESK_ASKPASS").as_deref() == Some(std::ffi::OsStr::new("1")) {
         return askpass::run();
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id("iptables-config-tool")
+            .with_icon(app_icon())
             .with_inner_size([1280., 800.])
             .with_min_inner_size([920., 640.]),
         ..Default::default()
     };
     eframe::run_native(
-        "NAT Desk · iptables",
+        "iptables-config-tool",
         options,
         Box::new(|cc| {
             let ctx = &cc.egui_ctx;
@@ -905,6 +914,13 @@ impl eframe::App for Desk {
                             }
                         }
                         ui.add_space(6.);
+                        ui.colored_label(
+                            if l.dark { rgb(0x8fa8c8) } else { rgb(0x5b6b82) },
+                            l.t(
+                                "以下脚本只在远程服务器上以 sudo 执行，本机不会运行：",
+                                "Only this script runs on the remote server under sudo. Nothing here runs locally:",
+                            ),
+                        );
                         egui::Frame::new()
                             .fill(rgb(0x0b1425))
                             .corner_radius(10)
@@ -914,24 +930,28 @@ impl eframe::App for Desk {
                                 ui.horizontal(|ui| {
                                     ui.colored_label(
                                         rgb(0x79ead5),
-                                        format!("SSH   /   {}:{}", self.conn.host, self.conn.port),
+                                        format!("{}:{}", self.conn.host, self.conn.port),
                                     );
+                                    ui.colored_label(rgb(0xffd479), "sudo -n");
                                     if ui
-                                        .small_button(l.t("复制远端命令", "Copy remote command"))
+                                        .small_button(l.t("复制服务器命令", "Copy server command"))
+                                        .on_hover_text(l.t(
+                                            "复制在服务器上执行的完整 sudo 命令",
+                                            "Copy the exact sudo command sent to the server",
+                                        ))
                                         .clicked()
                                     {
                                         ui.ctx().copy_text(req.command().to_owned());
                                     }
                                 });
+                                ui.add_space(4.);
                                 egui::ScrollArea::both()
                                     .max_height((ui.available_height() - 120.).max(60.))
                                     .show(ui, |ui| {
                                         ui.label(
-                                            RichText::new(
-                                                req.preview(l.t("远端命令", "Remote command")),
-                                            )
-                                            .monospace()
-                                            .color(rgb(0xd9e9ff)),
+                                            RichText::new(req.preview())
+                                                .monospace()
+                                                .color(rgb(0xd9e9ff)),
                                         );
                                     });
                             });

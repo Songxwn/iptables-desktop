@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=iptables-config-tool
+Name[zh_CN]=iptables-config-tool
+Comment=Manage remote iptables SNAT and DNAT rules over SSH
+Comment[zh_CN]=通过 SSH 管理远程 iptables SNAT 与 DNAT 规则
+Exec=iptables-config-tool
+Icon=iptables-config-tool
+Categories=Network;System;
+Terminal=false
+StartupWMClass=iptables-config-tool

@@ -1,4 +1,4 @@
-//! OpenSSH starts a fresh copy of NAT Desk with stdout connected to its askpass pipe.
+//! OpenSSH starts a fresh copy of iptables-config-tool with stdout connected to its askpass pipe.
 use crate::{appearance::Preferences, install_fonts, primary};
 use eframe::egui;
 use std::{
@@ -154,6 +154,8 @@ pub fn run() -> eframe::Result {
     let output = reply.clone();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id("iptables-config-tool")
+            .with_icon(crate::app_icon())
             .with_inner_size([500., 260.])
             .with_min_inner_size([410., 260.])
             .with_always_on_top(),
@@ -161,7 +163,7 @@ pub fn run() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "NAT Desk · OpenSSH",
+        "iptables-config-tool · OpenSSH",
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
