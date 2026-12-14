@@ -1578,15 +1578,17 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "iptables-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "eframe",
+ "getrandom 0.3.4",
  "reqwest",
  "rfd",
  "serde",
  "serde_json",
  "sha2",
  "shell-words",
+ "tempfile",
  "zeroize",
 ]
 

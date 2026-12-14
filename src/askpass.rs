@@ -3,12 +3,78 @@ use crate::{appearance::Preferences, install_fonts, primary};
 use eframe::egui;
 use std::{
     env,
-    io::{self, Write},
+    io::{self, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use zeroize::Zeroizing;
 
 type Reply = Arc<Mutex<Option<Zeroizing<String>>>>;
+
+// One-use, per-command channel. Only the random ticket travels in the SSH environment.
+pub struct Delivery {
+    stop: std::sync::mpsc::Sender<()>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Delivery {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+pub fn offer(ssh: &mut std::process::Command, secret: Zeroizing<String>) -> io::Result<Delivery> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| io::Error::other("Random source unavailable"))?;
+    let ticket: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    ssh.env(
+        "NAT_DESK_CHANNEL",
+        format!("{}:{ticket}", listener.local_addr()?.port()),
+    );
+    let (stop, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        while matches!(
+            rx.recv_timeout(Duration::from_millis(35)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                continue;
+            };
+            let mut proof = [0; 64];
+            if stream.set_nonblocking(false).is_err()
+                || stream
+                    .set_read_timeout(Some(Duration::from_secs(1)))
+                    .is_err()
+            {
+                continue;
+            }
+            if stream.read_exact(&mut proof).is_ok() && proof.as_slice() == ticket.as_bytes() {
+                let _ = stream.write_all(secret.as_bytes());
+                break;
+            }
+        }
+    });
+    Ok(Delivery {
+        stop,
+        worker: Some(worker),
+    })
+}
+
+fn receive(channel: &str) -> Option<Zeroizing<String>> {
+    let (port, ticket) = channel.split_once(':')?;
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port.parse::<u16>().ok()?)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    stream.write_all(ticket.as_bytes()).ok()?;
+    let mut value = Zeroizing::new(String::new());
+    stream.take(1024).read_to_string(&mut value).ok()?;
+    (!value.is_empty()).then_some(value)
+}
 
 struct Prompt {
     prefs: Preferences,
@@ -70,6 +136,20 @@ pub fn run() -> eframe::Result {
     let Some(message) = env::args_os().nth(1) else {
         std::process::exit(1)
     };
+    if let Ok(channel) = env::var("NAT_DESK_CHANNEL") {
+        let prompt = message.to_string_lossy().to_ascii_lowercase();
+        let target = env::var("NAT_DESK_TARGET")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let password_prompt = prompt.trim_end().ends_with("password:");
+        let intended = env::var_os("NAT_DESK_PROXY").is_none()
+            || (!target.is_empty() && prompt.starts_with(&target));
+        if password_prompt && intended {
+            if let Some(secret) = receive(&channel) {
+                return respond(&secret);
+            }
+        }
+    }
     let reply = Reply::default();
     let output = reply.clone();
     let options = eframe::NativeOptions {
@@ -99,6 +179,10 @@ pub fn run() -> eframe::Result {
     let Some(secret) = output.lock().unwrap().take() else {
         std::process::exit(1)
     };
+    respond(&secret)
+}
+
+fn respond(secret: &str) -> eframe::Result {
     let mut pipe = io::stdout().lock();
     if secret.contains(['\r', '\n', '\0'])
         || pipe
@@ -110,4 +194,31 @@ pub fn run() -> eframe::Result {
         std::process::exit(1);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn delivery_only_accepts_its_ticket_once() {
+        let mut cmd = std::process::Command::new("ssh");
+        let delivery = offer(&mut cmd, Zeroizing::new("example".into())).unwrap();
+        let channel = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "NAT_DESK_CHANNEL")
+            .unwrap()
+            .1
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(receive(&format!(
+            "{}:{}",
+            channel.split_once(':').unwrap().0,
+            "x".repeat(64)
+        ))
+        .is_none());
+        assert_eq!(receive(channel).unwrap().as_str(), "example");
+        drop(delivery);
+        assert!(receive(channel).is_none());
+    }
 }

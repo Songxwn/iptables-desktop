@@ -1,6 +1,6 @@
 use std::process::{Command, Stdio};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     #[default]
     Direct,
@@ -8,7 +8,7 @@ pub enum Mode {
     JumpServer,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Auth {
     #[default]
     Agent,
@@ -16,7 +16,7 @@ pub enum Auth {
     Key,
 }
 
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Connection {
     pub mode: Mode,
     pub host: String,
@@ -78,7 +78,10 @@ impl Connection {
             ]),
             Auth::Key => {
                 let file = std::path::Path::new(&self.key);
-                if !file.is_absolute() || !file.is_file() || self.key.chars().any(char::is_control)
+                if !file.is_absolute()
+                    || !file.is_file()
+                    || self.key.chars().any(char::is_control)
+                    || self.key.to_ascii_lowercase().ends_with(".pub")
                 {
                     return Err("请选择有效的私钥文件（绝对路径）".into());
                 }
@@ -127,8 +130,26 @@ impl Request {
         )
     }
 
-    pub fn run(self) -> Result<(String, String), String> {
+    pub fn run(self, password: zeroize::Zeroizing<String>) -> Result<(String, String), String> {
         let mut ssh = Command::new("ssh");
+        ssh.env_remove("NAT_DESK_CHANNEL")
+            .env_remove("NAT_DESK_PROXY");
+        let _delivery = if !password.is_empty() && self.interactive {
+            if self.args.iter().any(|a| a == "-J") {
+                ssh.env("NAT_DESK_PROXY", "1");
+            }
+            let n = self.args.len();
+            ssh.env(
+                "NAT_DESK_TARGET",
+                format!("{}@{}'s ", self.args[n - 2], self.args[n - 1]),
+            );
+            Some(
+                crate::askpass::offer(&mut ssh, password)
+                    .map_err(|e| format!("无法运行 OpenSSH：{e}"))?,
+            )
+        } else {
+            None
+        };
         if self.interactive {
             let exe = std::env::current_exe().map_err(|e| format!("无法运行 OpenSSH：{e}"))?;
             ssh.env("SSH_ASKPASS", exe)

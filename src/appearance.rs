@@ -8,7 +8,7 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    fn path() -> Option<PathBuf> {
+    pub(crate) fn path() -> Option<PathBuf> {
         let root = if cfg!(windows) {
             PathBuf::from(env::var_os("APPDATA")?)
         } else if cfg!(target_os = "macos") {

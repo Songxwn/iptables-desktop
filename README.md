@@ -19,17 +19,25 @@ Select **English** and **Light / Dark** in the top-right toolbar. Both preferenc
 5. 修改、删除使用原链中的真实序号。预览中的快照校验与修改作为同一批命令执行；若远端当前表与上次读取不符，会停止并提示刷新。校验与操作之间并非原子事务，应避免同时用其他工具修改。执行后重新读取核对。
 6. 「保存到服务器」导出**所有 IPv4 表**。读取时根据 `/etc/os-release` 的 ID 选择格式，识别失败时需手动指定；确认页显示实际路径及命令。保存时复核系统类型，创建缺失目录，检查导出成功且包含 `COMMIT` 后才用同目录临时文件替换旧文件。
 
+## 我的会话 / Sessions
+
+左侧输入会话名称，填写连接信息后点击「保存会话」。下次通过「打开已保存的会话」切换，支持新建、更新及删除。换一个名称保存可创建副本。切换时清空旧规则和密码，点击「读取规则」并核对目标后连接。
+
+配置位于用户配置目录的 `NAT-Desk/sessions.json`（Windows `%APPDATA%`、Linux `$XDG_CONFIG_HOME` 或 `~/.config`、macOS `~/Library/Application Support`）。保存主机、端口、登录名、跳板、资产标识、认证方式、私钥路径及规则表。密码、私钥内容、密钥口令和 API 令牌不写入会话文件。
+
+Name the connection and select **Save session**. Use **Open saved session** to reuse it. Passwords, key contents, passphrases and API tokens are excluded from saved profiles.
+
 ## SSH 认证 / SSH authentication
 
 SSH 直连、JumpServer 资产直连及 ProxyJump 最终目标均支持以下选项：
 
 - **自动 / Auto**：使用现有 OpenSSH 配置、默认密钥或 SSH Agent，保持非交互模式。
-- **手动输入密码 / Enter password**：预览并确认命令后，由 OpenSSH 请求弹出独立的密码框。直连输入目标主机密码，JumpServer 输入堡垒机用户的密码。每次操作独立连接，按提示重新输入。
+- **手动输入密码 / Enter password**：直接在侧栏输入目标主机或 JumpServer 用户密码，当前连接配置下可复用。留空时由 OpenSSH 请求弹窗。密码通过一次性本机回环通道交给认证助手。切换会话或更改连接信息后需重新输入。
 - **私钥文件 / Private key file**：使用文件选择器选择本机 OpenSSH 支持的私钥（非 `.pub`），也可输入绝对路径。加密私钥按提示输入口令。JumpServer 模式使用堡垒机账号绑定的密钥。
 
 密码框使用 OpenSSH 的 `SSH_ASKPASS_REQUIRE=force`（建议本机 OpenSSH 8.4+），通过进程管道返回一次性输入，不将密码或口令写入命令、环境变量或配置文件。SSH 登录密码不用于 sudo，也不代替资产查询 API 令牌。ProxyJump 的中间跳板可单独在 `~/.ssh/config` 配置。首次使用请在系统终端验证目标和跳板指纹。
 
-Select **Enter password** for an OpenSSH prompt after command confirmation, or **Private key file** to choose a local identity. Encrypted keys prompt for their passphrase. Each operation opens a new connection. The SSH login is separate from JumpServer API access and remote `sudo -n`.
+Enter a password directly in the sidebar or leave it blank to prompt. The private key chooser opens in the previous key directory or your `.ssh` directory when available. Encrypted keys prompt for their passphrase. Each operation opens a new connection. The SSH login is separate from JumpServer API access and remote `sudo -n`.
 
 ## JumpServer 4.0+ 我的资产 / My assets
 
@@ -53,12 +61,12 @@ Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and s
 
 ## GitHub 编译与发布
 
-工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows、macOS、Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；六个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
+工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本以及 macOS ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；五个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.5.0 为例）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.6.0 为例）：
 
 ```powershell
 git push origin main
-git tag v0.5.0
-git push origin v0.5.0
+git tag v0.6.0
+git push origin v0.6.0
 ```

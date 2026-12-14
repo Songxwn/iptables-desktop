@@ -5,6 +5,7 @@ mod askpass;
 mod assets;
 mod remote;
 mod rules;
+mod sessions;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use remote::{Auth, Connection, Mode, Request};
@@ -78,6 +79,7 @@ fn main() -> eframe::Result {
             let prefs = Preferences::load();
             prefs.apply(ctx);
             Ok(Box::new(Desk {
+                sessions: sessions::Sessions::load(),
                 prefs,
                 conn: Connection {
                     port: "22".into(),
@@ -114,6 +116,8 @@ type Output = Result<(String, String), String>;
 
 #[derive(Default)]
 struct Desk {
+    sessions: sessions::Sessions,
+    password: zeroize::Zeroizing<String>,
     assets: assets::Browser,
     prefs: Preferences,
     save_error: bool,
@@ -209,6 +213,24 @@ impl Desk {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let l = self.prefs;
+        if let Some(profile) =
+            self.sessions
+                .ui(ui, l, &self.conn, self.table, &self.assets.selected)
+        {
+            self.clear();
+            self.assets = assets::Browser::default();
+            self.assets.selected = profile.asset;
+            self.conn = profile.conn;
+            self.table = sessions::TABLES
+                .into_iter()
+                .find(|s| *s == profile.table)
+                .unwrap_or("nat");
+            self.password = Default::default();
+            self.view = 0;
+            self.search.clear();
+            self.failed = false;
+            self.status = "连接或表已切换，请读取规则。".into();
+        }
         let before = (self.conn.clone(), self.table);
         ui.heading(l.t("服务器连接", "Connection"));
         let mode = self.conn.mode;
@@ -305,27 +327,47 @@ impl Desk {
                     ui.selectable_value(&mut self.conn.auth, method, label);
                 }
             });
+        if before.0 != self.conn {
+            self.password = Default::default();
+        }
         match self.conn.auth {
             Auth::Agent => {}
             Auth::Password => {
-                ui.weak(if js {
-                    l.t(
-                        "确认命令后输入 JumpServer 登录密码。",
-                        "Enter the JumpServer password after confirmation.",
-                    )
-                } else {
-                    l.t(
-                        "确认命令后弹窗输入 SSH 密码。",
-                        "Enter the SSH password after confirmation.",
-                    )
-                });
+                ui.add(
+                    egui::TextEdit::singleline(&mut *self.password)
+                        .password(true)
+                        .desired_width(218.)
+                        .hint_text(if js {
+                            l.t("JumpServer 登录密码", "JumpServer password")
+                        } else {
+                            l.t("SSH 登录密码", "SSH password")
+                        }),
+                );
+                ui.weak(l.t(
+                    "仅当前会话使用，留空则连接时询问。",
+                    "Memory only. Leave blank to prompt.",
+                ));
             }
             Auth::Key => {
                 if ui
                     .button(l.t("选择私钥文件…", "Choose private key…"))
                     .clicked()
                 {
-                    if let Some(file) = rfd::FileDialog::new().pick_file() {
+                    let mut dialog = rfd::FileDialog::new().set_title(l.t(
+                        "选择 SSH 私钥（非 .pub）",
+                        "Choose SSH private key (not .pub)",
+                    ));
+                    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                        .map(|p| std::path::PathBuf::from(p).join(".ssh"));
+                    if let Some(dir) = std::path::Path::new(&self.conn.key)
+                        .parent()
+                        .filter(|d| d.is_dir())
+                        .map(|d| d.to_owned())
+                        .or(home.filter(|d| d.is_dir()))
+                    {
+                        dialog = dialog.set_directory(dir);
+                    }
+                    if let Some(file) = dialog.pick_file() {
                         self.conn.key = file.to_string_lossy().into_owned();
                     }
                 }
@@ -336,8 +378,8 @@ impl Desk {
                 )
                 .on_hover_text(&self.conn.key);
                 ui.weak(l.t(
-                    "加密私钥将在连接时提示输入口令。",
-                    "Encrypted keys prompt for a passphrase on connection.",
+                    "选择 .ssh 下的 id_ed25519 或 id_rsa 等私钥，不要选 .pub。",
+                    "Choose .ssh/id_ed25519 or id_rsa, not a .pub file.",
                 ));
             }
         }
@@ -347,12 +389,13 @@ impl Desk {
             egui::ComboBox::from_id_salt("table")
                 .selected_text(self.table)
                 .show_ui(ui, |ui| {
-                    for table in ["nat", "filter", "mangle", "raw", "security"] {
+                    for table in sessions::TABLES {
                         ui.selectable_value(&mut self.table, table, table);
                     }
                 });
         });
         if before.0 != self.conn || before.1 != self.table {
+            self.sessions.changed();
             self.clear();
             self.view = 0;
             self.failed = false;
@@ -819,7 +862,11 @@ impl eframe::App for Desk {
                             .show(ui, |ui| self.assets.ui(ui, l))
                             .inner;
                         if let Some(login) = choice {
+                            if self.conn.login.split('@').next() != login.split('@').next() {
+                                self.password = Default::default();
+                            }
                             self.conn.login = login;
+                            self.sessions.changed();
                             self.clear();
                             self.view = 0;
                             self.search.clear();
@@ -892,8 +939,13 @@ impl eframe::App for Desk {
                             let (task, request) = self.pending.take().unwrap();
                             let (tx, rx) = mpsc::channel();
                             let ctx = ctx.clone();
+                            let password = if self.conn.auth == Auth::Password {
+                                self.password.clone()
+                            } else {
+                                Default::default()
+                            };
                             std::thread::spawn(move || {
-                                let _ = tx.send(request.run());
+                                let _ = tx.send(request.run(password));
                                 ctx.request_repaint();
                             });
                             self.running = Some((task, rx));
