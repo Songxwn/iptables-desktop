@@ -1,8 +1,75 @@
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, net::Ipv4Addr};
 
+// No timed -w: older CentOS iptables releases don't accept a numeric timeout.
+fn list(table: &str) -> String {
+    format!("iptables -t {table} -S")
+}
+
+const DETECT: &str = r#"os=unknown
+if [ -r /etc/os-release ]; then
+    id=$(sed -n 's/^ID=//p' /etc/os-release | tr -d "\"'")
+    case "$id" in
+        debian|ubuntu) os=debian ;;
+        centos|rhel|rocky|almalinux|ol) os=centos ;;
+    esac
+fi"#;
+
 pub fn read(table: &str) -> String {
-    format!("sudo -n iptables -w 5 -t {table} -S")
+    format!("{DETECT}\nprintf 'NAT-DESK:%s\\n' \"$os\"\n{}", list(table))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Debian,
+    CentOS,
+}
+
+impl System {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Debian => "/etc/iptables/rules.v4",
+            Self::CentOS => "/etc/sysconfig/iptables",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Debian => "Debian 11+",
+            Self::CentOS => "CentOS 7+ / RHEL",
+        }
+    }
+
+    pub fn save(self) -> String {
+        let (id, dir) = match self {
+            Self::Debian => ("debian", "/etc/iptables"),
+            Self::CentOS => ("centos", "/etc/sysconfig"),
+        };
+        let path = self.path();
+        format!(
+            r#"{DETECT}
+case "$os" in {id}|unknown) ;; *) echo 'OS mismatch; reload rules' >&2; exit 2 ;; esac
+umask 077
+mkdir -p {dir}
+tmp=$(mktemp {path}.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+iptables-save > "$tmp"
+grep -q '^COMMIT$' "$tmp"
+mv -fT "$tmp" {path}
+trap - EXIT"#
+        )
+    }
+}
+
+pub fn split_read(text: &str) -> Result<(Option<System>, &str), String> {
+    let (header, rules) = text.split_once('\n').ok_or("未收到链信息")?;
+    let system = match header {
+        "NAT-DESK:debian" => Some(System::Debian),
+        "NAT-DESK:centos" => Some(System::CentOS),
+        "NAT-DESK:unknown" => None,
+        _ => return Err("输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 直连设置".into()),
+    };
+    Ok((system, rules))
 }
 
 pub fn guarded(table: &str, snapshot: &str, action: &str) -> String {
@@ -10,14 +77,7 @@ pub fn guarded(table: &str, snapshot: &str, action: &str) -> String {
         "{:x}",
         Sha256::digest(snapshot.trim_end_matches('\n').as_bytes())
     );
-    format!("rules=$({}) || exit 1\nsum=$(printf '%s' \"$rules\" | sha256sum) || exit 1\n[ \"${{sum%% *}}\" = '{hash}' ] || {{ echo 'Rules changed; refresh first' >&2; exit 2; }}\n{action}", read(table))
-}
-
-pub const PATHS: [&str; 2] = ["/etc/iptables/rules.v4", "/etc/sysconfig/iptables"];
-
-pub fn save(index: usize) -> String {
-    let path = PATHS[index];
-    format!("sudo -n sh -ec 'umask 077\ntmp=$(mktemp {path}.XXXXXX)\nif iptables-save > \"$tmp\" && test -s \"$tmp\" && mv -f \"$tmp\" {path}; then exit 0; fi\nrm -f \"$tmp\"\nexit 1'")
+    format!("rules=$({}) || exit 1\nsum=$(printf '%s' \"$rules\" | sha256sum) || exit 1\n[ \"${{sum%% *}}\" = '{hash}' ] || {{ echo 'Rules changed; refresh first' >&2; exit 2; }}\n{action}", list(table))
 }
 
 #[derive(Debug, Default, Clone)]
@@ -278,10 +338,7 @@ impl Rule {
         if args.iter().any(|a| a.chars().any(char::is_control)) {
             return Err("参数不能包含控制字符".into());
         }
-        Ok(format!(
-            "sudo -n iptables -w 5 -t {table} {}",
-            shell_words::join(args)
-        ))
+        Ok(format!("iptables -t {table} {}", shell_words::join(args)))
     }
 }
 

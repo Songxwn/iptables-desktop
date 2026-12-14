@@ -6,7 +6,7 @@ mod rules;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use remote::{Connection, Mode, Request};
-use rules::Rule;
+use rules::{Rule, System};
 use std::sync::mpsc::{self, Receiver};
 
 use appearance::{accent, card, danger, rgb, Preferences};
@@ -110,7 +110,8 @@ struct Desk {
     conn: Connection,
     table: &'static str,
     view: usize,
-    path: usize,
+    detected: Option<System>,
+    system: Option<System>,
     snapshot: String,
     chains: Vec<String>,
     rows: Vec<Rule>,
@@ -145,6 +146,8 @@ fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
 
 impl Desk {
     fn clear(&mut self) {
+        self.system = None;
+        self.detected = None;
         self.loaded = false;
         self.snapshot.clear();
         self.chains.clear();
@@ -171,15 +174,22 @@ impl Desk {
         let result = output.and_then(|(stdout, stderr)| {
             let msg = match task {
                 Task::Read => {
-                    let (chains, rows) = rules::parse(&stdout)?;
+                    let normalized = stdout.replace("\r\n", "\n");
+                    let (system, snapshot) = rules::split_read(&normalized)?;
+                    let (chains, rows) = rules::parse(snapshot)?;
+                    self.system = system;
+                    self.detected = system;
                     self.chains = chains;
                     self.rows = rows;
-                    self.snapshot = stdout.replace("\r\n", "\n");
+                    self.snapshot = snapshot.to_owned();
                     self.loaded = true;
                     String::new()
                 }
                 Task::Write => "已应用到运行中的规则。请重新读取核对，再保存到磁盘。".into(),
-                Task::Save => format!("已保存全部 IPv4 表：{}", rules::PATHS[self.path]),
+                Task::Save => format!(
+                    "已保存全部 IPv4 表：{}",
+                    self.system.ok_or("未收到链信息")?.path()
+                ),
             };
             Ok(format!("{msg}  {stderr}"))
         });
@@ -283,18 +293,33 @@ impl Desk {
         }
         ui.separator();
         ui.strong(l.t("持久化 · 全部 IPv4 表", "Save all IPv4 tables"));
-        for (i, p) in rules::PATHS.iter().enumerate() {
-            ui.radio_value(&mut self.path, i, *p);
+        if let Some(system) = self.detected {
+            ui.colored_label(
+                accent(ui),
+                format!("{} · {}", l.t("自动", "Auto"), system.label()),
+            );
+        } else if self.snapshot.is_empty() {
+            ui.weak(l.t("读取规则时自动识别系统", "OS detected when loading rules"));
+        } else {
+            ui.label(l.t("未知系统，请选择保存格式", "Unknown OS. Choose a format:"));
+            for system in [System::Debian, System::CentOS] {
+                ui.radio_value(&mut self.system, Some(system), system.label());
+            }
+        }
+        if let Some(system) = self.system {
+            ui.monospace(system.path());
         }
         if ui
             .add_enabled(
-                !self.snapshot.is_empty(),
+                self.system.is_some() && !self.snapshot.is_empty(),
                 egui::Button::new(l.t("保存到服务器", "Save to server"))
                     .min_size(egui::vec2(220., 34.)),
             )
             .clicked()
         {
-            self.prepare(Task::Save, rules::save(self.path));
+            if let Some(system) = self.system {
+                self.prepare(Task::Save, system.save());
+            }
         }
         ui.weak(l.t(
             "OpenSSH 密钥 / Agent · sudo -n",
@@ -711,9 +736,10 @@ impl eframe::App for Desk {
                     if let Some((task, req)) = &self.pending {
                         ui.heading(l.t("执行前确认", "Review command"));
                         ui.label(match task {
-                            Task::Read => {
-                                l.t("读取远端当前表。", "Read the selected remote table.")
-                            }
+                            Task::Read => l.t(
+                                "识别远端系统并读取当前表。",
+                                "Detect the remote OS and read the selected table.",
+                            ),
                             Task::Write => l.t(
                                 "核对规则快照后立即修改运行中的规则。",
                                 "Verify the snapshot, then modify the live rules immediately.",
@@ -723,6 +749,11 @@ impl eframe::App for Desk {
                                 "Overwrite the server’s rules file with all current IPv4 tables.",
                             ),
                         });
+                        if *task == Task::Save {
+                            if let Some(system) = self.system {
+                                ui.strong(format!("{}  →  {}", system.label(), system.path()));
+                            }
+                        }
                         ui.add_space(6.);
                         egui::Frame::new()
                             .fill(rgb(0x0b1425))
@@ -739,7 +770,7 @@ impl eframe::App for Desk {
                                         .small_button(l.t("复制远端命令", "Copy remote command"))
                                         .clicked()
                                     {
-                                        ui.ctx().copy_text(req.command.clone());
+                                        ui.ctx().copy_text(req.command().to_owned());
                                     }
                                 });
                                 egui::ScrollArea::both()
