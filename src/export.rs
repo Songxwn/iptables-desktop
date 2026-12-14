@@ -631,8 +631,13 @@ mod tests {
     #[test]
     fn reset_drops_a_previous_export() {
         let mut state = State::default();
-        state.requested = vec!["nat"];
-        state.set_result(parse(OUT, &["nat"]).unwrap(), "example.org", "22", 0);
+        state.requested = vec!["nat", "filter"];
+        state.set_result(
+            parse(OUT, &["nat", "filter"]).unwrap(),
+            "example.org",
+            "22",
+            0,
+        );
         assert!(state.dumps.is_some());
         state.reset();
         assert!(state.dumps.is_none());
