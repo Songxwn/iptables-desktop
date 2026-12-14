@@ -30,6 +30,19 @@ The Windows setup `.exe` always shows a destination folder page and defaults to 
 5. 修改使用原链中的真实序号（`-R`）。删除采用**完整规则精确匹配**（`iptables -D 链 完整规则参数`），不再按序号删除，避免列表过期或顺序变化时误删相邻规则。快照校验与修改作为同一批命令执行；若远端当前表与上次读取不符，会停止并提示刷新。校验与操作之间并非原子事务，应避免同时用其他工具修改。已有完全相同的重复规则时，iptables 会删除第一个匹配项。执行后重新读取核对。
 6. 「保存到服务器」导出**所有 IPv4 表**。读取时根据 `/etc/os-release` 的 ID 选择格式，识别失败时需手动指定；确认页显示实际路径及命令。保存时复核系统类型，创建缺失目录，检查导出成功且包含 `COMMIT` 后才用同目录临时文件替换旧文件。
 
+## 备份导出 / Backup export
+
+左侧「打开备份导出」可勾选要导出的表（默认 `nat`、`filter`、`mangle`、`raw`，`security` 多数主机没有所以默认不勾），通过一次只读 SSH 请求读取后生成命令行文本，可复制或保存为 `.txt` 文件。文件名形如 `iptables-backup-<主机>-<时间>.txt`。
+
+- 每一行都是一条带 `sudo` 的 `iptables` 命令：新建自定义链、追加规则、最后设置策略。**不含清空或删除命令**，恢复时不会先清空现有规则。
+- 规则参数逐个重新加引号，备注中的 `$()`、引号等按字面量传给 `iptables`，不会被 shell 展开。
+- 这是**只追加**的备份：恢复后原有规则仍在，重复的规则会叠加。完整替换请改用「保存到服务器」和系统的恢复服务。
+- 生成的命令不会由本软件自动执行，需要管理员自行审阅后逐行运行。
+- 任一表读取失败则整体失败并指出出错的表，不保留部分结果。服务器不支持的表请取消勾选。
+- 导出后修改规则、切换服务器或重新读取规则会清空旧备份，避免误用过期内容。
+
+Select **Open backup export** to read chosen tables and build one `sudo iptables` command per line, then copy or save them as a text file. Commands only create chains, append rules and set policies; nothing is flushed or deleted. The tool never runs the exported commands for you. Any failed table fails the whole export.
+
 ## 图标 / Icon
 
 品牌图标由 `assets/make_icon.py` 生成（Pillow 绘制，可复现），源图为 `assets/icon-1024.png`。Windows 可执行文件的图标由 `build.rs` 通过 `winresource` 嵌入；窗口、任务栏和密码对话框在运行时加载同一 PNG（`ViewportBuilder::with_icon`，Wayland 使用 `iptables-config-tool` app id）。Linux 包附带 `iptables-config-tool.desktop` 及 `share/icons/hicolor` 下的 PNG，可按发行版方式安装。
@@ -80,10 +93,10 @@ Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and s
 
 工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；四个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.9.0 为例）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.10.0 为例）：
 
 ```powershell
 git push origin main
-git tag v0.9.0
-git push origin v0.9.0
+git tag v0.10.0
+git push origin v0.10.0
 ```

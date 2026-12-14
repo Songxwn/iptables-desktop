@@ -3,16 +3,16 @@
 mod appearance;
 mod askpass;
 mod assets;
+mod export;
 mod remote;
 mod rules;
 mod sessions;
 
+use appearance::{accent, card, danger, rgb, Preferences};
 use eframe::egui::{self, Color32, RichText, Ui};
 use remote::{Auth, Connection, Mode, Request};
 use rules::{Rule, System};
 use std::sync::mpsc::{self, Receiver};
-
-use appearance::{accent, card, danger, rgb, Preferences};
 
 #[cfg(test)]
 mod tests {
@@ -119,12 +119,14 @@ enum Task {
     Read,
     Write,
     Save,
+    Export,
 }
 
 type Output = Result<(String, String), String>;
 
 #[derive(Default)]
 struct Desk {
+    export: export::State,
     sessions: sessions::Sessions,
     password: zeroize::Zeroizing<String>,
     assets: assets::Browser,
@@ -178,21 +180,63 @@ impl Desk {
         self.rows.clear();
         self.draft = None;
         self.error.clear();
+        self.export.reset();
     }
 
     fn prepare(&mut self, task: Task, cmd: String) {
-        self.loaded = false;
+        if task != Task::Export {
+            self.loaded = false;
+        }
         match self.conn.request(cmd) {
             Ok(req) => self.pending = Some((task, req)),
             Err(e) => {
                 self.failed = true;
+                if task == Task::Export {
+                    self.export.fail(e.clone());
+                }
                 self.status = e;
             }
         }
     }
 
     fn finish(&mut self, task: Task, output: Output) {
+        if task == Task::Export {
+            // A backup export is a read-only side panel; it must not touch the loaded rules.
+            let outcome = output.and_then(|(stdout, stderr)| {
+                match export::parse(&stdout.replace("\r\n", "\n"), &self.export.requested) {
+                    Ok(dumps) => Ok(dumps),
+                    Err(problem) => Err(problem.message(&stderr, self.prefs)),
+                }
+            });
+            match outcome {
+                Ok(dumps) => {
+                    let tables = dumps.len();
+                    let rules: usize = dumps.iter().map(|d| d.rules).sum();
+                    self.export
+                        .set_result(dumps, &self.conn.host, &self.conn.port, export::now());
+                    self.failed = false;
+                    self.status = if self.prefs.english {
+                        format!("Backup commands built: {tables} tables, {rules} rules.")
+                    } else {
+                        format!("已生成备份命令：{tables} 个表，{rules} 条规则。")
+                    };
+                }
+                Err(message) => {
+                    self.export.fail(message);
+                    self.failed = true;
+                    self.status = self
+                        .prefs
+                        .t(
+                            "备份导出失败，请查看导出页面的提示。",
+                            "Backup export failed. See the message on the export page.",
+                        )
+                        .into();
+                }
+            }
+            return;
+        }
         if task != Task::Save {
+            // A refreshed or changed table makes any earlier backup stale.
             self.clear();
         }
         let result = output.and_then(|(stdout, stderr)| {
@@ -214,6 +258,7 @@ impl Desk {
                     "已保存全部 IPv4 表：{}",
                     self.system.ok_or("未收到链信息")?.path()
                 ),
+                Task::Export => unreachable!("handled above"),
             };
             Ok(format!("{msg}  {stderr}"))
         });
@@ -458,6 +503,22 @@ impl Desk {
             if let Some(system) = self.system {
                 self.prepare(Task::Save, system.save());
             }
+        }
+        ui.separator();
+        ui.strong(l.t("备份导出", "Backup export"));
+        ui.weak(l.t(
+            "把选定的表导出为可执行的命令行，便于备份。",
+            "Export selected tables as runnable command lines for backup.",
+        ));
+        if ui
+            .add(
+                egui::Button::new(l.t("打开备份导出", "Open backup export"))
+                    .min_size(egui::vec2(220., 34.)),
+            )
+            .clicked()
+        {
+            self.export.open = true;
+            self.draft = None;
         }
         ui.weak("OpenSSH · sudo -n");
     }
@@ -885,6 +946,21 @@ impl eframe::App for Desk {
                         }
                         return;
                     }
+                    if self.export.open && self.pending.is_none() && self.running.is_none() {
+                        let request = egui::ScrollArea::vertical()
+                            .id_salt("backup-export")
+                            .show(ui, |ui| self.export.ui(ui, l))
+                            .inner;
+                        match request {
+                            Some(export::Request::Load(tables)) => {
+                                self.export.requested = tables.clone();
+                                self.prepare(Task::Export, export::script(&tables));
+                            }
+                            Some(export::Request::Close) => self.export.open = false,
+                            None => {}
+                        }
+                        return;
+                    }
                     if self.running.is_some() {
                         ui.spinner();
                         ui.label(l.t("正在执行已确认的命令…", "Running confirmed command…"));
@@ -908,6 +984,10 @@ impl eframe::App for Desk {
                             Task::Save => l.t(
                                 "将覆盖服务器上的规则文件，保存当前全部 IPv4 表。",
                                 "Overwrite the server’s rules file with all current IPv4 tables.",
+                            ),
+                            Task::Export => l.t(
+                                "只读取选定的表，生成备份命令，不修改服务器。",
+                                "Read the selected tables to build backup commands. Nothing is changed.",
                             ),
                         });
                         if *task == Task::Save {
