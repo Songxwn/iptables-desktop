@@ -12,6 +12,17 @@ Select **English** and **Light / Dark** in the top-right toolbar. Both preferenc
 
 从 GitHub Releases 下载对应平台及架构的压缩包，解压后运行 Windows 的 `iptables-config-tool.exe` 或 Linux 的 `iptables-config-tool`。Linux 需要桌面环境和 OpenGL。系统需有可通过 PATH 调用的 `ssh`。
 
+### Windows 安装包 / Windows installer
+
+Windows 同时提供两种形式：`iptables-config-tool-windows-<架构>-setup.exe` 安装包和免安装 ZIP。安装包基于 Inno Setup 6，由 GitHub Actions 在 Windows 运行器上生成，未做代码签名，首次运行可能出现 SmartScreen 提示。
+
+- 安装向导始终显示「选择安装位置」页面，可通过浏览按钮选择任意可写文件夹。默认位置是当前用户的程序目录（`%LOCALAPPDATA%\Programs\iptables-config-tool`），不需要管理员权限。
+- 安装过程不申请提权。`C:\Program Files` 等受保护目录需要管理员权限，选择此类路径会写入失败，请改用用户可写目录。
+- 可选创建桌面快捷方式；安装后在开始菜单和系统「应用和功能」中均可卸载。
+- 安装内容仅为程序本体、README 和字体许可文件，不修改系统服务或防火墙。
+
+The Windows setup `.exe` always shows a destination folder page and defaults to the per-user Programs folder, so no administrator rights are needed. Pick any writable folder. A portable ZIP is published alongside.
+
 1. 先在系统终端确认主机指纹，选择 SSH 认证方式。目标服务器需支持非交互 SSH 命令、POSIX shell、免交互 `sudo -n`、`iptables`、`iptables-save` 及 `sha256sum`。
 2. 选择连接方式：直连填写目标主机、端口和用户；标准跳板额外填写 `user@bastion:22`，使用 OpenSSH `-J`；JumpServer 填写网关、端口（默认 2222）和管理员提供的完整资产直连登录名，如 `用户@账号@资产`。网关必须允许 SSH exec 并透传标准输出和退出码，交互菜单、动态口令提示和强制 PTY 模式不适用。
 3. 点击「读取规则 / 刷新」，执行前确认默认只列出将在远程服务器上以 sudo 执行的 `iptables` 命令；系统识别、快照校验和文件写入等辅助步骤可用「显示完整脚本」展开。确认后才发起 SSH 请求。每次操作使用独立连接。可复制该服务器命令自行核查。
@@ -69,10 +80,10 @@ Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and s
 
 工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；四个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.8.0 为例）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.9.0 为例）：
 
 ```powershell
 git push origin main
-git tag v0.8.0
-git push origin v0.8.0
+git tag v0.9.0
+git push origin v0.9.0
 ```

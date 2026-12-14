@@ -48,15 +48,27 @@ jobs:
         run: cargo build --locked --release --target "$TARGET"
       - name: Package
         run: |
-          mkdir package
-          cp README.md FONT-LICENSE.txt package/
           bin="target/$TARGET/release/iptables-config-tool"
           case "$RUNNER_OS" in
             Windows)
+              mkdir package build installer/build
               cp "$bin.exe" package/iptables-config-tool.exe
+              cp README.md FONT-LICENSE.txt package/
               pwsh -NoProfile -Command 'Compress-Archive -Path package/* -DestinationPath "$env:NAME.zip"'
+              cp "$bin.exe" build/iptables-config-tool.exe
+              isl=https://raw.githubusercontent.com/jrsoftware/issrc/cfdf48923178df4b4f040e038b423aa555a61ffc/Files/Languages/Unofficial/ChineseSimplified.isl
+              curl -fsSL --retry 3 "$isl" -o installer/build/ChineseSimplified.isl
+              python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('installer/build/ChineseSimplified.isl').read_bytes()).hexdigest() == '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278'"
+              iscc='/c/Program Files (x86)/Inno Setup 6/ISCC.exe'
+              test -f "$iscc" || { echo 'Inno Setup 6 (ISCC.exe) not found on the runner'; exit 1; }
+              version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+              if [ "${{ matrix.arch }}" = arm64 ]; then arch=Arm64Build=1; else arch=X64Build=1; fi
+              MSYS2_ARG_CONV_EXCL='*' "$iscc" "/D$arch" "/DAppVersion=$version" "/DAppFileVersion=$version.0" /Q installer/iptables-config-tool.iss
+              test -f "iptables-config-tool-windows-${{ matrix.arch }}-setup.exe"
               ;;
             Linux)
+              mkdir package
+              cp README.md FONT-LICENSE.txt package/
               cp "$bin" package/
               cp iptables-config-tool.desktop package/
               for pair in 16x16:icon_16x16.png 32x32:icon_32x32.png 64x64:icon_32x32@2x.png 128x128:icon_128x128.png 256x256:icon_256x256.png 512x512:icon_512x512.png; do
@@ -88,6 +100,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(find . -type f | wc -l)" -eq 4
+          test "$(find . -type f | wc -l)" -eq 6
           sha256sum iptables-config-tool-* > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes iptables-config-tool-* SHA256SUMS.txt
