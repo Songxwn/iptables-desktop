@@ -22,6 +22,7 @@ pub struct Dump {
     pub rules: usize,
 }
 
+#[derive(Debug)]
 pub enum Problem {
     Aborted(String),
     Banner,
