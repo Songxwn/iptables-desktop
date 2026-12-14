@@ -124,7 +124,21 @@ impl Request {
         &self.command
     }
 
-    pub fn preview(&self) -> &str {
+    pub fn preview(&self) -> String {
+        // Confirmation shows only the commands that touch iptables.
+        let lines: Vec<&str> = self
+            .script
+            .lines()
+            .filter(|line| line.trim_start().starts_with("iptables"))
+            .collect();
+        if lines.is_empty() {
+            self.script.clone()
+        } else {
+            lines.join("\n")
+        }
+    }
+
+    pub fn full_preview(&self) -> &str {
         &self.script
     }
 
@@ -222,8 +236,10 @@ mod tests {
             assert_eq!(key.command(), original.command());
             // Confirmation shows only what runs on the server, never local ssh options.
             assert!(original.preview().contains("iptables -t nat -S"));
-            assert!(!original.preview().contains("-oStrictHostKeyChecking"));
+            assert!(!original.preview().contains("os="));
             assert!(!original.preview().contains("ssh "));
+            assert!(original.full_preview().contains("os="));
+            assert!(original.full_preview().contains("iptables -t nat -S"));
         }
     }
 

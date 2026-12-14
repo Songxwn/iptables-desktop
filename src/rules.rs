@@ -286,7 +286,14 @@ impl Rule {
             "-A"
         };
         let mut args = vec![op.into(), self.chain.clone()];
-        if self.number > 0 {
+        if delete {
+            // Exact-match deletion: reuse the complete rule specification instead of a position.
+            let words = shell_words::split(&self.spec).map_err(|e| e.to_string())?;
+            if words.is_empty() {
+                return Err("规则参数为空，无法精确匹配删除".into());
+            }
+            args.extend(words);
+        } else if self.number > 0 {
             args.push(self.number.to_string());
         }
         if !delete {
@@ -354,10 +361,34 @@ mod tests {
             .action("nat", false)
             .unwrap()
             .contains("-R PREROUTING 2"));
-        assert!(rows[2]
+        assert!(rows[2].action("nat", true).unwrap().ends_with(
+            "-D PREROUTING -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.0.0.2:8443"
+        ));
+        let advanced = Rule {
+            chain: "PREROUTING".into(),
+            spec: "-s 192.0.2.10 -j RETURN".into(),
+            advanced: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            advanced.action("nat", true).unwrap(),
+            "iptables -t nat -D PREROUTING -s 192.0.2.10 -j RETURN"
+        );
+    }
+    #[test]
+    fn deletion_uses_the_complete_rule_specification() {
+        let (_, rows) = parse("-P POSTROUTING ACCEPT\n-A POSTROUTING -s 10.0.0.0/24 -o eth0 -j SNAT --to-source 192.0.2.1\n").unwrap();
+        assert_eq!(
+            rows[0].action("nat", true).unwrap(),
+            "iptables -t nat -D POSTROUTING -s 10.0.0.0/24 -o eth0 -j SNAT --to-source 192.0.2.1"
+        );
+        let mut empty = Rule::new("SNAT");
+        assert!(empty.action("nat", true).is_err());
+        empty.spec = "-j SNAT --to-source 192.0.2.1".into();
+        assert!(empty
             .action("nat", true)
             .unwrap()
-            .ends_with("-D PREROUTING 2"));
+            .ends_with("-D POSTROUTING -j SNAT --to-source 192.0.2.1"));
     }
     #[test]
     fn verify_translation_and_quoting() {

@@ -284,4 +284,8 @@ const MESSAGES: &[(&str, &str)] = &[
         "参数不能包含控制字符",
         "Arguments cannot contain control characters.",
     ),
+    (
+        "规则参数为空，无法精确匹配删除",
+        "The rule specification is empty; exact-match deletion is impossible.",
+    ),
 ];

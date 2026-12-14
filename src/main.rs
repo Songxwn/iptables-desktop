@@ -144,6 +144,7 @@ struct Desk {
     pending: Option<(Task, Request)>,
     running: Option<(Task, Receiver<Output>)>,
     status: String,
+    show_full: bool,
     loaded: bool,
     failed: bool,
 }
@@ -890,6 +891,7 @@ impl eframe::App for Desk {
                         return;
                     }
                     if let Some((task, req)) = &self.pending {
+                        let mut show_full = self.show_full;
                         ui.heading(l.t("执行前确认", "Review command"));
                         if let Some(asset) = &self.assets.selected {
                             ui.strong(asset);
@@ -914,13 +916,25 @@ impl eframe::App for Desk {
                             }
                         }
                         ui.add_space(6.);
-                        ui.colored_label(
-                            if l.dark { rgb(0x8fa8c8) } else { rgb(0x5b6b82) },
-                            l.t(
-                                "以下脚本只在远程服务器上以 sudo 执行，本机不会运行：",
-                                "Only this script runs on the remote server under sudo. Nothing here runs locally:",
-                            ),
-                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(
+                                if l.dark { rgb(0x8fa8c8) } else { rgb(0x5b6b82) },
+                                l.t(
+                                    "只列出在服务器上以 sudo 执行的 iptables 命令：",
+                                    "Only the iptables commands run on the server under sudo:",
+                                ),
+                            );
+                            ui.checkbox(&mut show_full, l.t("显示完整脚本", "Show full script"))
+                                .on_hover_text(l.t(
+                                    "包含系统识别、快照校验和文件写入等辅助步骤",
+                                    "Includes OS detection, snapshot checks and file writes",
+                                ));
+                        });
+                        let shown = if show_full {
+                            req.full_preview().to_owned()
+                        } else {
+                            req.preview()
+                        };
                         egui::Frame::new()
                             .fill(rgb(0x0b1425))
                             .corner_radius(10)
@@ -949,12 +963,11 @@ impl eframe::App for Desk {
                                     .max_height((ui.available_height() - 120.).max(60.))
                                     .show(ui, |ui| {
                                         ui.label(
-                                            RichText::new(req.preview())
-                                                .monospace()
-                                                .color(rgb(0xd9e9ff)),
+                                            RichText::new(shown).monospace().color(rgb(0xd9e9ff)),
                                         );
                                     });
                             });
+                        self.show_full = show_full;
                         if primary(ui, l.t("确认执行", "Confirm and run")) {
                             let (task, request) = self.pending.take().unwrap();
                             let (tx, rx) = mpsc::channel();
