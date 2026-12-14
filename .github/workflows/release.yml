@@ -59,11 +59,11 @@ jobs:
               isl=https://raw.githubusercontent.com/jrsoftware/issrc/cfdf48923178df4b4f040e038b423aa555a61ffc/Files/Languages/Unofficial/ChineseSimplified.isl
               curl -fsSL --retry 3 "$isl" -o installer/build/ChineseSimplified.isl
               python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('installer/build/ChineseSimplified.isl').read_bytes()).hexdigest() == '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278'"
-              iscc='/c/Program Files (x86)/Inno Setup 6/ISCC.exe'
-              test -f "$iscc" || { echo 'Inno Setup 6 (ISCC.exe) not found on the runner'; exit 1; }
+              iscc_dir='/c/Program Files (x86)/Inno Setup 6'
+              test -f "$iscc_dir/ISCC.exe" || { echo 'Inno Setup 6 (ISCC.exe) not found on the runner'; exit 1; }
               version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
               if [ "${{ matrix.arch }}" = arm64 ]; then arch=Arm64Build=1; else arch=X64Build=1; fi
-              MSYS2_ARG_CONV_EXCL='*' "$iscc" "/D$arch" "/DAppVersion=$version" "/DAppFileVersion=$version.0" /Q installer/iptables-config-tool.iss
+              PATH="$PATH:$iscc_dir" MSYS2_ARG_CONV_EXCL='*' ISCC.exe "/D$arch" "/DAppVersion=$version" "/DAppFileVersion=$version.0" /Q installer/iptables-config-tool.iss
               test -f "iptables-config-tool-windows-${{ matrix.arch }}-setup.exe"
               ;;
             Linux)

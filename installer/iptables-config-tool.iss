@@ -18,7 +18,7 @@ VersionInfoVersion={#AppFileVersion}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#AppFileVersion}
-Publisher={#AppName}
+AppPublisher={#AppName}
 ; Default to the per-user Programs folder, which needs no administrator rights.
 DefaultDirName={userpf}\{#AppName}
 DefaultGroupName={#AppName}
