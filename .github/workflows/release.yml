@@ -19,7 +19,6 @@ jobs:
           - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-gnu }
           - { runner: windows-2025, platform: windows, arch: amd64, target: x86_64-pc-windows-msvc }
           - { runner: windows-2025, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc }
-          - { runner: macos-15, platform: macos, arch: arm64, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.runner }}
     env:
       TARGET: ${{ matrix.target }}
@@ -57,15 +56,6 @@ jobs:
               cp "$bin.exe" package/iptables-config-tool.exe
               pwsh -NoProfile -Command 'Compress-Archive -Path package/* -DestinationPath "$env:NAME.zip"'
               ;;
-            macOS)
-              app='package/iptables-config-tool.app/Contents'
-              mkdir -p "$app/MacOS" "$app/Resources"
-              cp "$bin" "$app/MacOS/iptables-config-tool"
-              cp Info.plist "$app/Info.plist"
-              iconutil -c icns assets/AppIcon.iconset -o "$app/Resources/AppIcon.icns"
-              codesign --force --sign - 'package/iptables-config-tool.app'
-              ditto -c -k package "$NAME.zip"
-              ;;
             Linux)
               cp "$bin" package/
               cp iptables-config-tool.desktop package/
@@ -98,6 +88,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(find . -type f | wc -l)" -eq 5
+          test "$(find . -type f | wc -l)" -eq 4
           sha256sum iptables-config-tool-* > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes iptables-config-tool-* SHA256SUMS.txt

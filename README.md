@@ -10,7 +10,7 @@ Select **English** and **Light / Dark** in the top-right toolbar. Both preferenc
 
 ## 使用
 
-从 GitHub Releases 下载对应平台及架构的压缩包，解压后运行 Windows 的 `iptables-config-tool.exe`、macOS 的 `iptables-config-tool.app` 或 Linux 的 `iptables-config-tool`。macOS 包使用临时签名，未公证；Linux 需要桌面环境和 OpenGL。系统需有可通过 PATH 调用的 `ssh`。
+从 GitHub Releases 下载对应平台及架构的压缩包，解压后运行 Windows 的 `iptables-config-tool.exe` 或 Linux 的 `iptables-config-tool`。Linux 需要桌面环境和 OpenGL。系统需有可通过 PATH 调用的 `ssh`。
 
 1. 先在系统终端确认主机指纹，选择 SSH 认证方式。目标服务器需支持非交互 SSH 命令、POSIX shell、免交互 `sudo -n`、`iptables`、`iptables-save` 及 `sha256sum`。
 2. 选择连接方式：直连填写目标主机、端口和用户；标准跳板额外填写 `user@bastion:22`，使用 OpenSSH `-J`；JumpServer 填写网关、端口（默认 2222）和管理员提供的完整资产直连登录名，如 `用户@账号@资产`。网关必须允许 SSH exec 并透传标准输出和退出码，交互菜单、动态口令提示和强制 PTY 模式不适用。
@@ -21,15 +21,15 @@ Select **English** and **Light / Dark** in the top-right toolbar. Both preferenc
 
 ## 图标 / Icon
 
-品牌图标由 `assets/make_icon.py` 生成（Pillow 绘制，可复现），源图为 `assets/icon-1024.png`。Windows 可执行文件的图标由 `build.rs` 通过 `winresource` 嵌入；所有平台的窗口、任务栏和密码对话框在运行时加载同一 PNG（`ViewportBuilder::with_icon`，Wayland 使用 `iptables-config-tool` app id）。macOS 包内由 CI 使用 `iconutil` 生成 `AppIcon.icns` 并写入 `CFBundleIconFile`。Linux 包附带 `iptables-config-tool.desktop` 及 `share/icons/hicolor` 下的 PNG，可按发行版方式安装。
+品牌图标由 `assets/make_icon.py` 生成（Pillow 绘制，可复现），源图为 `assets/icon-1024.png`。Windows 可执行文件的图标由 `build.rs` 通过 `winresource` 嵌入；窗口、任务栏和密码对话框在运行时加载同一 PNG（`ViewportBuilder::with_icon`，Wayland 使用 `iptables-config-tool` app id）。Linux 包附带 `iptables-config-tool.desktop` 及 `share/icons/hicolor` 下的 PNG，可按发行版方式安装。
 
-Windows installers and windows use the embedded icon; macOS bundles carry `AppIcon.icns`; Linux ships a desktop entry with hicolor icons. Regenerate with `python assets/make_icon.py`.
+Windows executables use the embedded icon; Linux ships a desktop entry with hicolor icons. Regenerate with `python assets/make_icon.py`.
 
 ## 我的会话 / Sessions
 
 左侧输入会话名称，填写连接信息后点击「保存会话」。下次通过「打开已保存的会话」切换，支持新建、更新及删除。换一个名称保存可创建副本。切换时清空旧规则和密码，点击「读取规则」并核对目标后连接。
 
-配置位于用户配置目录的 `iptables-config-tool/sessions.json`（Windows `%APPDATA%`、Linux `$XDG_CONFIG_HOME` 或 `~/.config`、macOS `~/Library/Application Support`）。保存主机、端口、登录名、跳板、资产标识、认证方式、私钥路径及规则表。密码、私钥内容、密钥口令和 API 令牌不写入会话文件。升级前的 `NAT-Desk` 目录配置会在首次保存前继续被读取。
+配置位于用户配置目录的 `iptables-config-tool/sessions.json`（Windows `%APPDATA%`、Linux `$XDG_CONFIG_HOME` 或 `~/.config`）。保存主机、端口、登录名、跳板、资产标识、认证方式、私钥路径及规则表。密码、私钥内容、密钥口令和 API 令牌不写入会话文件。升级前的 `NAT-Desk` 目录配置会在首次保存前继续被读取。
 
 Name the connection and select **Save session**. Use **Open saved session** to reuse it. Passwords, key contents, passphrases and API tokens are excluded from saved profiles.
 
@@ -67,7 +67,7 @@ Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and s
 
 ## GitHub 编译与发布
 
-工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本以及 macOS ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；五个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
+工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；四个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
 发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.8.0 为例）：
 
