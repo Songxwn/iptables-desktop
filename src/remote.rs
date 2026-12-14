@@ -8,6 +8,14 @@ pub enum Mode {
     JumpServer,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Auth {
+    #[default]
+    Agent,
+    Password,
+    Key,
+}
+
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Connection {
     pub mode: Mode,
@@ -16,11 +24,14 @@ pub struct Connection {
     pub port: String,
     pub proxy: String,
     pub login: String,
+    pub auth: Auth,
+    pub key: String,
 }
 
 pub struct Request {
     args: Vec<String>,
     command: String,
+    interactive: bool,
 }
 
 impl Connection {
@@ -45,7 +56,6 @@ impl Connection {
         let mut args: Vec<String> = [
             "-T",
             "-n",
-            "-oBatchMode=yes",
             "-oStrictHostKeyChecking=yes",
             "-oConnectTimeout=12",
             "-oServerAliveInterval=10",
@@ -56,6 +66,36 @@ impl Connection {
         .map(String::from)
         .collect();
         args.push(self.port.clone());
+        match self.auth {
+            Auth::Agent => args.push("-oBatchMode=yes".into()),
+            Auth::Password => args.extend([
+                "-oBatchMode=no".into(),
+                "-oPreferredAuthentications=password,keyboard-interactive".into(),
+                "-oPasswordAuthentication=yes".into(),
+                "-oKbdInteractiveAuthentication=yes".into(),
+                "-oPubkeyAuthentication=no".into(),
+                "-oNumberOfPasswordPrompts=1".into(),
+            ]),
+            Auth::Key => {
+                let file = std::path::Path::new(&self.key);
+                if !file.is_absolute() || !file.is_file() || self.key.chars().any(char::is_control)
+                {
+                    return Err("请选择有效的私钥文件（绝对路径）".into());
+                }
+                args.extend([
+                    "-oBatchMode=no".into(),
+                    "-oPreferredAuthentications=publickey".into(),
+                    "-oPubkeyAuthentication=yes".into(),
+                    "-oIdentitiesOnly=yes".into(),
+                    "-oIdentityAgent=none".into(),
+                    "-i".into(),
+                    self.key.clone(),
+                ]);
+            }
+        }
+        if self.auth != Auth::Agent {
+            args.extend(["-oControlMaster=no".into(), "-oControlPath=none".into()]);
+        }
         if self.mode == Mode::Proxy {
             if !valid(&self.proxy, "@:[]") {
                 return Err("请填写跳板，例如 admin@bastion:22".into());
@@ -66,7 +106,11 @@ impl Connection {
         // A single privilege boundary covers pipelines, redirections and shell builtins too.
         let script = format!("export PATH=/usr/sbin:/usr/bin:/sbin:/bin\n{script}");
         let command = format!("sudo -n /bin/sh -ec {}", shell_words::quote(&script));
-        Ok(Request { args, command })
+        Ok(Request {
+            args,
+            command,
+            interactive: self.auth != Auth::Agent,
+        })
     }
 }
 
@@ -76,11 +120,22 @@ impl Request {
     }
 
     pub fn preview(&self, heading: &str) -> String {
-        format!("ssh {}\n\n{heading}\n{}", self.args.join(" "), self.command)
+        format!(
+            "ssh {}\n\n{heading}\n{}",
+            shell_words::join(&self.args),
+            self.command
+        )
     }
 
     pub fn run(self) -> Result<(String, String), String> {
         let mut ssh = Command::new("ssh");
+        if self.interactive {
+            let exe = std::env::current_exe().map_err(|e| format!("无法运行 OpenSSH：{e}"))?;
+            ssh.env("SSH_ASKPASS", exe)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("NAT_DESK_ASKPASS", "1")
+                .env_remove("SSH_ASKPASS_PROMPT");
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -110,6 +165,44 @@ mod tests {
     use crate::rules::{self, Rule, System};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn explicit_auth_is_separate_from_remote_script() {
+        for mode in [Mode::Direct, Mode::JumpServer, Mode::Proxy] {
+            let mut c = Connection {
+                mode,
+                host: "example.org".into(),
+                port: "2222".into(),
+                login: "alice@ops@asset".into(),
+                user: "ops".into(),
+                proxy: "user@jump".into(),
+                ..Default::default()
+            };
+            let script = rules::read("nat");
+            let original = c.request(script.clone()).unwrap();
+            assert!(!original.interactive);
+            c.auth = Auth::Password;
+            let password = c.request(script.clone()).unwrap();
+            assert!(password.interactive);
+            assert!(password
+                .args
+                .iter()
+                .any(|s| s == "-oPubkeyAuthentication=no"));
+            assert_eq!(original.command(), password.command());
+            c.auth = Auth::Key;
+            assert!(c.request(script.clone()).is_err());
+            c.key = std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let key = c.request(script).unwrap();
+            assert!(key
+                .args
+                .windows(2)
+                .any(|pair| pair[0] == "-i" && pair[1] == c.key));
+            assert_eq!(key.command(), original.command());
+        }
+    }
 
     #[test]
     fn remote_scripts_under_bash_and_dash() {

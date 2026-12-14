@@ -212,6 +212,10 @@ pub fn network(ui: &mut Ui) {
 
 const MESSAGES: &[(&str, &str)] = &[
     (
+        "请选择有效的私钥文件（绝对路径）",
+        "Select an existing private key file using its absolute path.",
+    ),
+    (
         "填写连接信息，点击「读取规则」并确认命令。",
         "Enter connection details, select Load rules and confirm the command.",
     ),

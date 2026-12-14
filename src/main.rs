@@ -1,12 +1,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod appearance;
+mod askpass;
 mod assets;
 mod remote;
 mod rules;
 
 use eframe::egui::{self, Color32, RichText, Ui};
-use remote::{Connection, Mode, Request};
+use remote::{Auth, Connection, Mode, Request};
 use rules::{Rule, System};
 use std::sync::mpsc::{self, Receiver};
 
@@ -59,6 +60,9 @@ mod tests {
 }
 
 fn main() -> eframe::Result {
+    if std::env::var_os("NAT_DESK_ASKPASS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        return askpass::run();
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280., 800.])
@@ -70,15 +74,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             let ctx = &cc.egui_ctx;
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "cn".into(),
-                egui::FontData::from_static(include_bytes!("../NotoSansSC-Regular.otf")).into(),
-            );
-            for list in fonts.families.values_mut() {
-                list.push("cn".into());
-            }
-            ctx.set_fonts(fonts);
+            install_fonts(ctx);
             let prefs = Preferences::load();
             prefs.apply(ctx);
             Ok(Box::new(Desk {
@@ -93,6 +89,18 @@ fn main() -> eframe::Result {
             }))
         }),
     )
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "cn".into(),
+        egui::FontData::from_static(include_bytes!("../NotoSansSC-Regular.otf")).into(),
+    );
+    for list in fonts.families.values_mut() {
+        list.push("cn".into());
+    }
+    ctx.set_fonts(fonts);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -274,6 +282,66 @@ impl Desk {
             );
         }
         ui.separator();
+        ui.strong(l.t("SSH 认证方式", "SSH authentication"));
+        let methods = [
+            (
+                Auth::Agent,
+                l.t("自动 · SSH Agent / 配置", "Auto · SSH Agent / config"),
+            ),
+            (Auth::Password, l.t("手动输入密码", "Enter password")),
+            (Auth::Key, l.t("私钥文件", "Private key file")),
+        ];
+        egui::ComboBox::from_id_salt("auth")
+            .width(220.)
+            .selected_text(
+                methods
+                    .iter()
+                    .find(|(m, _)| *m == self.conn.auth)
+                    .unwrap()
+                    .1,
+            )
+            .show_ui(ui, |ui| {
+                for (method, label) in methods {
+                    ui.selectable_value(&mut self.conn.auth, method, label);
+                }
+            });
+        match self.conn.auth {
+            Auth::Agent => {}
+            Auth::Password => {
+                ui.weak(if js {
+                    l.t(
+                        "确认命令后输入 JumpServer 登录密码。",
+                        "Enter the JumpServer password after confirmation.",
+                    )
+                } else {
+                    l.t(
+                        "确认命令后弹窗输入 SSH 密码。",
+                        "Enter the SSH password after confirmation.",
+                    )
+                });
+            }
+            Auth::Key => {
+                if ui
+                    .button(l.t("选择私钥文件…", "Choose private key…"))
+                    .clicked()
+                {
+                    if let Some(file) = rfd::FileDialog::new().pick_file() {
+                        self.conn.key = file.to_string_lossy().into_owned();
+                    }
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.conn.key)
+                        .desired_width(218.)
+                        .hint_text(l.t("私钥绝对路径", "Absolute key path")),
+                )
+                .on_hover_text(&self.conn.key);
+                ui.weak(l.t(
+                    "加密私钥将在连接时提示输入口令。",
+                    "Encrypted keys prompt for a passphrase on connection.",
+                ));
+            }
+        }
+        ui.separator();
         ui.horizontal(|ui| {
             ui.label(l.t("规则表", "Table"));
             egui::ComboBox::from_id_salt("table")
@@ -338,10 +406,7 @@ impl Desk {
                 self.prepare(Task::Save, system.save());
             }
         }
-        ui.weak(l.t(
-            "OpenSSH 密钥 / Agent · sudo -n",
-            "SSH key / Agent · sudo -n",
-        ));
+        ui.weak("OpenSSH · sudo -n");
     }
 
     fn list(&mut self, ui: &mut Ui) {
@@ -419,8 +484,8 @@ impl Desk {
                     "Enter the connection details, then select Load rules and review the command.",
                 ));
                 ui.weak(l.t(
-                    "首次连接请先确认主机指纹，并配置 SSH 密钥及免密 sudo。",
-                    "First verify the host key and set up SSH keys and passwordless sudo.",
+                    "首次连接请先确认主机指纹，并配置免密 sudo。",
+                    "First verify the host key and set up passwordless sudo.",
                 ));
             });
             return;
