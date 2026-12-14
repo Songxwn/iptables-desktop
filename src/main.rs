@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod appearance;
 mod remote;
 mod rules;
 
@@ -8,8 +9,53 @@ use remote::{Connection, Mode, Request};
 use rules::Rule;
 use std::sync::mpsc::{self, Receiver};
 
-const TEAL: Color32 = Color32::from_rgb(12, 116, 109);
-const RED: Color32 = Color32::from_rgb(184, 51, 57);
+use appearance::{accent, card, danger, rgb, Preferences};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switch_appearance_while_editing() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk {
+            table: "nat",
+            ..Default::default()
+        };
+        let (chains, rows) =
+            rules::parse("-P POSTROUTING ACCEPT\n-A POSTROUTING -j SNAT --to-source 192.0.2.1\n")
+                .unwrap();
+        desk.chains = chains;
+        desk.rows = rows;
+        desk.draft = Some(desk.rows[0].clone());
+        let command = desk.rows[0].action("nat", false).unwrap();
+        for dark in [true, false] {
+            for english in [true, false] {
+                desk.prefs = Preferences { english, dark };
+                desk.prefs.apply(&ctx);
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        assert_eq!(ui.visuals().dark_mode, dark);
+                        desk.editor(ui);
+                    });
+                });
+                assert_eq!(
+                    desk.draft.as_ref().unwrap().action("nat", false).unwrap(),
+                    command
+                );
+                let error = desk.prefs.message("端口无效：原文");
+                assert_eq!(
+                    error,
+                    if english {
+                        "Invalid port: 原文"
+                    } else {
+                        "端口无效：原文"
+                    }
+                );
+            }
+        }
+    }
+}
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -32,16 +78,10 @@ fn main() -> eframe::Result {
                 list.push("cn".into());
             }
             ctx.set_fonts(fonts);
-            ctx.set_visuals(egui::Visuals::light());
-            ctx.style_mut(|style| {
-                style.spacing.button_padding = egui::vec2(12., 7.);
-                style.spacing.item_spacing = egui::vec2(9., 9.);
-                style.spacing.interact_size.y = 28.;
-                for font in style.text_styles.values_mut() {
-                    font.size += 2.;
-                }
-            });
+            let prefs = Preferences::load();
+            prefs.apply(ctx);
             Ok(Box::new(Desk {
+                prefs,
                 conn: Connection {
                     port: "22".into(),
                     ..Default::default()
@@ -65,6 +105,8 @@ type Output = Result<(String, String), String>;
 
 #[derive(Default)]
 struct Desk {
+    prefs: Preferences,
+    save_error: bool,
     conn: Connection,
     table: &'static str,
     view: usize,
@@ -78,12 +120,17 @@ struct Desk {
     pending: Option<(Task, Request)>,
     running: Option<(Task, Receiver<Output>)>,
     status: String,
+    loaded: bool,
     failed: bool,
 }
 
 fn primary(ui: &mut Ui, label: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(TEAL))
-        .clicked()
+    ui.add(
+        egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
+            .fill(rgb(0x305fd4))
+            .stroke(egui::Stroke::NONE),
+    )
+    .clicked()
 }
 
 fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
@@ -98,6 +145,7 @@ fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
 
 impl Desk {
     fn clear(&mut self) {
+        self.loaded = false;
         self.snapshot.clear();
         self.chains.clear();
         self.rows.clear();
@@ -106,6 +154,7 @@ impl Desk {
     }
 
     fn prepare(&mut self, task: Task, cmd: String) {
+        self.loaded = false;
         match self.conn.request(cmd) {
             Ok(req) => self.pending = Some((task, req)),
             Err(e) => {
@@ -126,11 +175,8 @@ impl Desk {
                     self.chains = chains;
                     self.rows = rows;
                     self.snapshot = stdout.replace("\r\n", "\n");
-                    format!(
-                        "已读取 {} 条规则，{} 条链。",
-                        self.rows.len(),
-                        self.chains.len()
-                    )
+                    self.loaded = true;
+                    String::new()
                 }
                 Task::Write => "已应用到运行中的规则。请重新读取核对，再保存到磁盘。".into(),
                 Task::Save => format!("已保存全部 IPv4 表：{}", rules::PATHS[self.path]),
@@ -142,45 +188,67 @@ impl Desk {
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
+        let l = self.prefs;
         let before = (self.conn.clone(), self.table);
-        ui.heading(RichText::new("NAT Desk").strong().color(TEAL).size(26.));
-        ui.label("远程 IPv4 规则管理");
-        ui.separator();
-        ui.strong("连接方式");
+        ui.heading(l.t("服务器连接", "Connection"));
         let mode = self.conn.mode;
-        for (m, label) in [
-            (Mode::Direct, "SSH 直连"),
-            (Mode::Proxy, "SSH 跳板 · ProxyJump"),
-            (Mode::JumpServer, "JumpServer 资产直连"),
-        ] {
-            ui.radio_value(&mut self.conn.mode, m, label);
-        }
+        let options = [
+            (Mode::Direct, l.t("SSH 直连", "Direct SSH")),
+            (Mode::Proxy, l.t("SSH 跳板 · ProxyJump", "SSH ProxyJump")),
+            (
+                Mode::JumpServer,
+                l.t("JumpServer 资产直连", "JumpServer asset"),
+            ),
+        ];
+        egui::ComboBox::from_id_salt("mode")
+            .width(220.)
+            .selected_text(options.iter().find(|(m, _)| *m == mode).unwrap().1)
+            .show_ui(ui, |ui| {
+                for (m, label) in options {
+                    ui.selectable_value(&mut self.conn.mode, m, label);
+                }
+            });
         let js = self.conn.mode == Mode::JumpServer;
         if mode != self.conn.mode {
             self.conn.port = if js { "2222" } else { "22" }.into();
         }
         if self.conn.mode == Mode::Proxy {
-            field(ui, "跳板地址", &mut self.conn.proxy, "user@bastion:22");
+            field(
+                ui,
+                l.t("跳板地址", "Jump host"),
+                &mut self.conn.proxy,
+                "user@bastion:22",
+            );
         }
         field(
             ui,
             if js {
-                "JumpServer 主机"
+                l.t("JumpServer 主机", "JumpServer host")
             } else {
-                "目标主机 / SSH 别名"
+                l.t("目标主机 / SSH 别名", "Host / SSH alias")
             },
             &mut self.conn.host,
             "host.example.com",
         );
-        field(ui, "SSH 端口", &mut self.conn.port, "22");
+        field(ui, l.t("SSH 端口", "SSH port"), &mut self.conn.port, "22");
         if js {
-            field(ui, "完整资产登录名", &mut self.conn.login, "用户@账号@资产");
+            field(
+                ui,
+                l.t("完整资产登录名", "Asset login"),
+                &mut self.conn.login,
+                l.t("用户@账号@资产", "user@account@asset"),
+            );
         } else {
-            field(ui, "SSH 用户名", &mut self.conn.user, "admin");
+            field(
+                ui,
+                l.t("SSH 用户名", "SSH username"),
+                &mut self.conn.user,
+                "admin",
+            );
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label("规则表");
+            ui.label(l.t("规则表", "Table"));
             egui::ComboBox::from_id_salt("table")
                 .selected_text(self.table)
                 .show_ui(ui, |ui| {
@@ -195,29 +263,58 @@ impl Desk {
             self.failed = false;
             self.status = "连接或表已切换，请读取规则。".into();
         }
-        if primary(ui, "读取规则 / 刷新") {
+        if ui
+            .add_sized(
+                [220., 38.],
+                egui::Button::new(
+                    RichText::new(if self.snapshot.is_empty() {
+                        l.t("读取规则", "Load rules")
+                    } else {
+                        l.t("刷新规则", "Refresh rules")
+                    })
+                    .strong()
+                    .color(Color32::WHITE),
+                )
+                .fill(rgb(0x305fd4)),
+            )
+            .clicked()
+        {
             self.prepare(Task::Read, rules::read(self.table));
         }
         ui.separator();
-        ui.strong("持久化 · 全部 IPv4 表");
+        ui.strong(l.t("持久化 · 全部 IPv4 表", "Save all IPv4 tables"));
         for (i, p) in rules::PATHS.iter().enumerate() {
             ui.radio_value(&mut self.path, i, *p);
         }
         if ui
-            .add_enabled(!self.snapshot.is_empty(), egui::Button::new("保存到服务器"))
+            .add_enabled(
+                !self.snapshot.is_empty(),
+                egui::Button::new(l.t("保存到服务器", "Save to server"))
+                    .min_size(egui::vec2(220., 34.)),
+            )
             .clicked()
         {
             self.prepare(Task::Save, rules::save(self.path));
         }
-        ui.weak("OpenSSH 密钥 / Agent · sudo -n");
+        ui.weak(l.t(
+            "OpenSSH 密钥 / Agent · sudo -n",
+            "SSH key / Agent · sudo -n",
+        ));
     }
 
     fn list(&mut self, ui: &mut Ui) {
+        let l = self.prefs;
         ui.horizontal_wrapped(|ui| {
-            ui.heading(format!("{}  /  规则", self.table.to_uppercase()));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search).hint_text("搜索 IP、端口、链、备注"),
+            ui.heading(
+                RichText::new(format!(
+                    "{}  /  {}",
+                    self.table.to_uppercase(),
+                    l.t("规则管理", "Rules")
+                ))
+                .size(24.)
+                .strong(),
             );
+            ui.add_space(12.);
             ui.add_enabled_ui(!self.chains.is_empty(), |ui| {
                 if self.table == "nat" {
                     for t in ["SNAT", "DNAT"] {
@@ -226,7 +323,7 @@ impl Desk {
                         }
                     }
                 }
-                if ui.button("+ 自定义").clicked() {
+                if ui.button(l.t("+ 自定义", "+ Custom")).clicked() {
                     self.draft = Some(Rule {
                         chain: self.chains[0].clone(),
                         ..Rule::new("")
@@ -234,43 +331,75 @@ impl Desk {
                 }
             });
         });
-        if self.table == "nat" {
-            ui.horizontal(|ui| {
-                for (i, name) in ["全部", "SNAT", "DNAT"].iter().enumerate() {
-                    let n = self
-                        .rows
-                        .iter()
-                        .filter(|r| i == 0 || r.target == *name)
-                        .count();
-                    ui.selectable_value(&mut self.view, i, format!("{name}  {n}"));
+        ui.add_space(6.);
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in [l.t("全部规则", "All rules"), "SNAT", "DNAT"]
+                .iter()
+                .enumerate()
+            {
+                if self.table != "nat" && i > 0 {
+                    break;
                 }
-            });
-        }
+                let n = self
+                    .rows
+                    .iter()
+                    .filter(|r| i == 0 || r.target == *name)
+                    .count();
+                let count = if self.chains.is_empty() {
+                    "–".to_string()
+                } else {
+                    n.to_string()
+                };
+                ui.selectable_value(
+                    &mut self.view,
+                    i,
+                    RichText::new(format!("{name}   {count}")).strong(),
+                );
+            }
+            ui.separator();
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .desired_width(195.)
+                    .hint_text(l.t("搜索 IP、端口、链、备注", "IP, port, chain, comment")),
+            );
+            if !self.search.is_empty() && ui.small_button(l.t("清空", "Clear")).clicked() {
+                self.search.clear();
+            }
+        });
         ui.separator();
         if self.chains.is_empty() {
-            ui.add_space(80.);
+            ui.add_space((ui.available_height() * 0.24).min(120.));
             ui.vertical_centered(|ui| {
-                ui.heading("等待读取远程规则");
-                ui.label("首次连接请先在系统终端确认主机指纹，并配置 SSH 密钥及免密 sudo。");
+                appearance::network(ui);
+                ui.heading(l.t("等待读取远程规则", "Load your remote rules"));
+                ui.label(l.t(
+                    "填写左侧连接信息，点击「读取规则」并确认命令。",
+                    "Enter the connection details, then select Load rules and review the command.",
+                ));
+                ui.weak(l.t(
+                    "首次连接请先确认主机指纹，并配置 SSH 密钥及免密 sudo。",
+                    "First verify the host key and set up SSH keys and passwordless sudo.",
+                ));
             });
             return;
         }
         let query = self.search.to_lowercase();
         let mut delete = None;
+        let mut visible = 0;
         egui::ScrollArea::both().show(ui, |ui| {
             egui::Grid::new("rules")
                 .striped(true)
                 .spacing([16., 9.])
                 .show(ui, |ui| {
                     for h in [
-                        "操作",
-                        "链 / 序号",
-                        "动作",
-                        "协议",
-                        "源 / 端口",
-                        "目的 / 端口",
-                        "转换至",
-                        "备注 / 参数",
+                        l.t("操作", "Actions"),
+                        l.t("链 / 序号", "Chain / #"),
+                        l.t("动作", "Target"),
+                        l.t("协议", "Protocol"),
+                        l.t("源 / 端口", "Source / port"),
+                        l.t("目的 / 端口", "Destination / port"),
+                        l.t("转换至", "Translate to"),
+                        l.t("备注 / 参数", "Comment / arguments"),
                     ] {
                         ui.strong(h);
                     }
@@ -285,17 +414,38 @@ impl Desk {
                         {
                             continue;
                         }
+                        visible += 1;
                         ui.horizontal(|ui| {
-                            if ui.small_button("编辑").clicked() {
+                            if ui.small_button(l.t("编辑", "Edit")).clicked() {
                                 self.draft = Some(r.clone());
                             }
-                            if ui.small_button(RichText::new("删除").color(RED)).clicked() {
+                            if ui
+                                .small_button(
+                                    RichText::new(l.t("删除", "Delete")).color(danger(ui)),
+                                )
+                                .clicked()
+                            {
                                 delete = Some(r.clone());
                             }
                         });
                         ui.label(format!("{} #{}", r.chain, r.number));
-                        ui.colored_label(TEAL, &r.target);
-                        ui.label(if r.proto.is_empty() { "all" } else { &r.proto });
+                        let color = match r.target.as_str() {
+                            "SNAT" => accent(ui),
+                            "DNAT" => ui.visuals().selection.stroke.color,
+                            _ => ui.visuals().text_color(),
+                        };
+                        egui::Frame::new()
+                            .fill(color.gamma_multiply(0.12))
+                            .corner_radius(6)
+                            .inner_margin(4)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(&r.target).color(color).strong());
+                            });
+                        ui.label(if r.proto.is_empty() {
+                            l.t("全部", "all")
+                        } else {
+                            &r.proto
+                        });
                         for (addr, port) in [(&r.src, &r.sport), (&r.dst, &r.dport)] {
                             let mut text = if addr.is_empty() {
                                 "*".into()
@@ -314,6 +464,11 @@ impl Desk {
                     }
                 });
         });
+        if visible == 0 {
+            ui.vertical_centered(|ui| {
+                ui.label(l.t("没有匹配的规则", "No matching rules"));
+            });
+        }
         if let Some(r) = delete {
             self.change(&r, true);
         }
@@ -327,6 +482,7 @@ impl Desk {
             ),
             Err(e) => {
                 self.error = e.clone();
+                self.loaded = false;
                 self.failed = true;
                 self.status = e;
             }
@@ -334,12 +490,26 @@ impl Desk {
     }
 
     fn editor(&mut self, ui: &mut Ui) {
+        let l = self.prefs;
         let Some(r) = self.draft.as_mut() else { return };
         let editing = r.number != 0;
         ui.heading(if editing {
-            format!("编辑规则  /  {} #{}", r.chain, r.number)
+            format!(
+                "{}  /  {} #{}",
+                l.t("编辑规则", "Edit rule"),
+                r.chain,
+                r.number
+            )
         } else {
-            format!("追加规则  /  {}", r.target)
+            format!(
+                "{}  /  {}",
+                l.t("追加规则", "Append rule"),
+                if r.target.is_empty() {
+                    l.t("自定义", "Custom")
+                } else {
+                    &r.target
+                }
+            )
         });
         ui.separator();
         if editing {
@@ -348,7 +518,7 @@ impl Desk {
         egui::Grid::new("fields")
             .spacing([24., 10.])
             .show(ui, |ui| {
-                ui.label("规则链");
+                ui.label(l.t("规则链", "Chain"));
                 ui.add_enabled_ui(!editing, |ui| {
                     egui::ComboBox::from_id_salt("chain")
                         .selected_text(&r.chain)
@@ -360,54 +530,76 @@ impl Desk {
                 });
                 ui.end_row();
                 if !r.advanced {
-                    ui.label("协议");
+                    ui.label(l.t("协议", "Protocol"));
                     ui.horizontal(|ui| {
                         for p in ["", "tcp", "udp", "icmp"] {
                             ui.selectable_value(
                                 &mut r.proto,
                                 p.into(),
-                                if p.is_empty() { "全部" } else { p },
+                                if p.is_empty() {
+                                    l.t("全部", "All")
+                                } else {
+                                    p
+                                },
                             );
                         }
                     });
                     ui.end_row();
-                    field(ui, "源 IP / CIDR", &mut r.src, "任意");
-                    field(ui, "源端口", &mut r.sport, "如 1024:65535");
-                    field(ui, "目的 IP / CIDR", &mut r.dst, "任意");
-                    field(ui, "目的端口", &mut r.dport, "如 443");
+                    field(
+                        ui,
+                        l.t("源 IP / CIDR", "Source IP / CIDR"),
+                        &mut r.src,
+                        l.t("任意", "Any"),
+                    );
+                    field(ui, l.t("源端口", "Source port"), &mut r.sport, "1024:65535");
+                    field(
+                        ui,
+                        l.t("目的 IP / CIDR", "Destination IP / CIDR"),
+                        &mut r.dst,
+                        l.t("任意", "Any"),
+                    );
+                    field(ui, l.t("目的端口", "Destination port"), &mut r.dport, "443");
                     if r.chain != "POSTROUTING" && r.chain != "OUTPUT" {
-                        field(ui, "入接口", &mut r.input, "如 eth0");
+                        field(ui, l.t("入接口", "Input interface"), &mut r.input, "eth0");
                     }
                     if r.chain != "PREROUTING" && r.chain != "INPUT" {
-                        field(ui, "出接口", &mut r.output, "如 eth1");
+                        field(ui, l.t("出接口", "Output interface"), &mut r.output, "eth1");
                     }
                     field(
                         ui,
                         if r.target == "SNAT" {
-                            "转换源地址"
+                            l.t("转换源地址", "Translated source")
                         } else {
-                            "转换目的地址"
+                            l.t("转换目的地址", "Translated destination")
                         },
                         &mut r.to,
-                        "IPv4 或 IPv4:端口",
+                        l.t("IPv4 或 IPv4:端口", "IPv4 or IPv4:port"),
                     );
-                    field(ui, "备注", &mut r.comment, "可选");
+                    field(
+                        ui,
+                        l.t("备注", "Comment"),
+                        &mut r.comment,
+                        l.t("可选", "Optional"),
+                    );
                 }
             });
         if r.advanced {
-            ui.label("规则参数（不含 iptables、表、操作和链名）");
+            ui.label(l.t(
+                "规则参数（不含 iptables、表、操作和链名）",
+                "Rule arguments only (omit iptables, table, operation and chain)",
+            ));
             ui.add(
                 egui::TextEdit::singleline(&mut r.spec)
                     .desired_width(f32::INFINITY)
                     .hint_text("-p tcp --dport 443 -j ACCEPT"),
             );
         }
-        ui.colored_label(RED, &self.error);
+        ui.colored_label(danger(ui), l.message(&self.error));
         let mut cancel = false;
         let mut submit = false;
         ui.horizontal(|ui| {
-            submit = primary(ui, "预览命令");
-            cancel = ui.button("取消").clicked();
+            submit = primary(ui, l.t("预览命令", "Preview command"));
+            cancel = ui.button(l.t("取消", "Cancel")).clicked();
         });
         if submit {
             let row = r.clone();
@@ -433,15 +625,66 @@ impl eframe::App for Desk {
                 self.running = None;
             }
         }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(110.)
-                .show(ui, |ui| {
-                    ui.colored_label(if self.failed { RED } else { TEAL }, &self.status);
-                });
-        });
+        let previous = self.prefs;
+        egui::TopBottomPanel::top("toolbar")
+            .exact_height(64.)
+            .frame(
+                egui::Frame::new()
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(egui::Margin::symmetric(20, 0)),
+            )
+            .show(ctx, |ui| self.prefs.header(ui));
+        let l = self.prefs;
+        if previous != l {
+            l.apply(ctx);
+            self.save_error = l.save().is_err();
+            ctx.request_repaint();
+        }
+        egui::TopBottomPanel::bottom("status")
+            .frame(
+                egui::Frame::new()
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(egui::Margin::symmetric(20, 10)),
+            )
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(110.)
+                    .show(ui, |ui| {
+                        let msg = if self.loaded {
+                            if l.english {
+                                format!(
+                                    "Loaded {} rules across {} chains.{}",
+                                    self.rows.len(),
+                                    self.chains.len(),
+                                    self.status
+                                )
+                            } else {
+                                format!(
+                                    "已读取 {} 条规则，{} 条链。{}",
+                                    self.rows.len(),
+                                    self.chains.len(),
+                                    self.status
+                                )
+                            }
+                        } else {
+                            l.message(&self.status)
+                        };
+                        ui.colored_label(if self.failed { danger(ui) } else { accent(ui) }, msg);
+                        if self.save_error {
+                            ui.colored_label(
+                                danger(ui),
+                                l.t("无法保存外观设置", "Could not save appearance settings."),
+                            );
+                        }
+                    });
+            });
         egui::SidePanel::left("connection")
-            .exact_width(246.)
+            .exact_width(264.)
+            .frame(
+                egui::Frame::new()
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(18),
+            )
             .resizable(false)
             .show(ctx, |ui| {
                 ui.add_enabled_ui(
@@ -451,44 +694,86 @@ impl eframe::App for Desk {
                     },
                 );
             });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if self.running.is_some() {
-                ui.spinner();
-                ui.label("正在执行已确认的命令…");
-                return;
-            }
-            if let Some((task, req)) = &self.pending {
-                ui.heading("执行前确认");
-                ui.label(match task {
-                    Task::Read => "读取远端当前表。",
-                    Task::Write => "核对规则快照后立即修改运行中的规则。",
-                    Task::Save => "将覆盖服务器上的规则文件，保存当前全部 IPv4 表。",
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(if l.dark { rgb(0x0e1727) } else { rgb(0xeff4fb) })
+                    .inner_margin(18),
+            )
+            .show(ctx, |ui| {
+                card(ui).show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    if self.running.is_some() {
+                        ui.spinner();
+                        ui.label(l.t("正在执行已确认的命令…", "Running confirmed command…"));
+                        return;
+                    }
+                    if let Some((task, req)) = &self.pending {
+                        ui.heading(l.t("执行前确认", "Review command"));
+                        ui.label(match task {
+                            Task::Read => {
+                                l.t("读取远端当前表。", "Read the selected remote table.")
+                            }
+                            Task::Write => l.t(
+                                "核对规则快照后立即修改运行中的规则。",
+                                "Verify the snapshot, then modify the live rules immediately.",
+                            ),
+                            Task::Save => l.t(
+                                "将覆盖服务器上的规则文件，保存当前全部 IPv4 表。",
+                                "Overwrite the server’s rules file with all current IPv4 tables.",
+                            ),
+                        });
+                        ui.add_space(6.);
+                        egui::Frame::new()
+                            .fill(rgb(0x0b1425))
+                            .corner_radius(10)
+                            .inner_margin(16)
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.colored_label(
+                                        rgb(0x79ead5),
+                                        format!("SSH   /   {}:{}", self.conn.host, self.conn.port),
+                                    );
+                                    if ui
+                                        .small_button(l.t("复制远端命令", "Copy remote command"))
+                                        .clicked()
+                                    {
+                                        ui.ctx().copy_text(req.command.clone());
+                                    }
+                                });
+                                egui::ScrollArea::both()
+                                    .max_height((ui.available_height() - 120.).max(60.))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(
+                                                req.preview(l.t("远端命令", "Remote command")),
+                                            )
+                                            .monospace()
+                                            .color(rgb(0xd9e9ff)),
+                                        );
+                                    });
+                            });
+                        if primary(ui, l.t("确认执行", "Confirm and run")) {
+                            let (task, request) = self.pending.take().unwrap();
+                            let (tx, rx) = mpsc::channel();
+                            let ctx = ctx.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(request.run());
+                                ctx.request_repaint();
+                            });
+                            self.running = Some((task, rx));
+                            self.status = "正在等待 SSH 返回…".into();
+                            self.failed = false;
+                        } else if ui.button(l.t("返回", "Back")).clicked() {
+                            self.pending = None;
+                        }
+                    } else if self.draft.is_some() {
+                        egui::ScrollArea::vertical().show(ui, |ui| self.editor(ui));
+                    } else {
+                        self.list(ui);
+                    }
                 });
-                ui.separator();
-                egui::ScrollArea::both()
-                    .max_height(ui.available_height() - 100.)
-                    .show(ui, |ui| {
-                        ui.monospace(req.preview());
-                    });
-                if primary(ui, "确认执行") {
-                    let (task, request) = self.pending.take().unwrap();
-                    let (tx, rx) = mpsc::channel();
-                    let ctx = ctx.clone();
-                    std::thread::spawn(move || {
-                        let _ = tx.send(request.run());
-                        ctx.request_repaint();
-                    });
-                    self.running = Some((task, rx));
-                    self.status = "正在等待 SSH 返回…".into();
-                    self.failed = false;
-                } else if ui.button("返回").clicked() {
-                    self.pending = None;
-                }
-            } else if self.draft.is_some() {
-                egui::ScrollArea::vertical().show(ui, |ui| self.editor(ui));
-            } else {
-                self.list(ui);
-            }
-        });
+            });
     }
 }

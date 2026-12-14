@@ -68,8 +68,8 @@ impl Connection {
 }
 
 impl Request {
-    pub fn preview(&self) -> String {
-        format!("ssh {}\n\n远端命令\n{}", self.args.join(" "), self.command)
+    pub fn preview(&self, heading: &str) -> String {
+        format!("ssh {}\n\n{heading}\n{}", self.args.join(" "), self.command)
     }
 
     pub fn run(self) -> Result<(String, String), String> {

@@ -1,6 +1,12 @@
 # NAT Desk
 
-Rust / egui 桌面客户端，通过系统 OpenSSH 管理 Linux 服务器的 IPv4 iptables 规则。界面为中文，重点支持 `nat` 表中的 `SNAT` 和 `DNAT` 动作。也可查看和编辑 `filter`、`mangle`、`raw`、`security` 表中已有链的规则。
+Rust / egui 桌面客户端，通过系统 OpenSSH 管理 Linux 服务器的 IPv4 iptables 规则。重点支持 `nat` 表中的 `SNAT` 和 `DNAT` 动作。也可查看和编辑 `filter`、`mangle`、`raw`、`security` 表中已有链的规则。
+
+### 语言与外观 / Language & appearance
+
+右上角选择 **中文 / English** 和 **浅色 / 深色**，无需重启。两项偏好保存在系统用户配置目录的 `NAT-Desk/appearance.conf`。切换时保留编辑内容、搜索条件及待确认命令。命令、规则备注和服务器输出保留原文。
+
+Select **English** and **Light / Dark** in the top-right toolbar. Both preferences persist across restarts. Switching preserves drafts, filters and pending commands. Remote output, comments and commands stay in their original language.
 
 ## 使用
 
@@ -17,12 +23,10 @@ Rust / egui 桌面客户端，通过系统 OpenSSH 管理 Linux 服务器的 IPv
 
 工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows、macOS、Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；六个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-首发在仓库根目录执行（已创建远端时跳过 `gh repo create`）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.2.0 为例）：
 
 ```powershell
-gh auth login -h github.com
-gh repo create iptables-desktop --public --source=. --remote=origin
-git push -u origin main
-git tag v0.1.0
-git push origin v0.1.0
+git push origin main
+git tag v0.2.0
+git push origin v0.2.0
 ```
