@@ -1,12 +1,15 @@
 [package]
 name = "iptables-desktop"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 
 [dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 shell-words = "1.1"
 sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
 strip = true

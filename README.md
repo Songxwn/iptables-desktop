@@ -19,6 +19,15 @@ Select **English** and **Light / Dark** in the top-right toolbar. Both preferenc
 5. 修改、删除使用原链中的真实序号。预览中的快照校验与修改作为同一批命令执行；若远端当前表与上次读取不符，会停止并提示刷新。校验与操作之间并非原子事务，应避免同时用其他工具修改。执行后重新读取核对。
 6. 「保存到服务器」导出**所有 IPv4 表**。读取时根据 `/etc/os-release` 的 ID 选择格式，识别失败时需手动指定；确认页显示实际路径及命令。保存时复核系统类型，创建缺失目录，检查导出成功且包含 `COMMIT` 后才用同目录临时文件替换旧文件。
 
+## JumpServer 4.0+ 我的资产 / My assets
+
+1. 选择 **JumpServer 资产直连**，填写 SSH 网关和端口（通常为 2222），点击「浏览 / 搜索我的资产」。
+2. 确认 Web 站点的 HTTPS 地址（如 `https://jms.example.com`，可含代理前缀，无需添加 `/api/v1`）。Web 入口可以与 SSH 网关不同。填写当前用户的 API 令牌，私有令牌选 `Token`，临时访问令牌选 `Bearer`，仅填令牌值。多组织环境可填写组织 UUID。令牌仅在内存使用，可点击「清除令牌和列表」。更改站点后需重新填写令牌。
+3. 点击「查询授权资产」列出当前用户可见的资产。关键词支持名称、地址、备注，回车搜索，按页获取结果。资产查询通过 HTTPS GET `/api/v1/perms/users/self/assets/` 完成，需要“我的资产”权限，不使用管理员全量资产接口。证书需被本机信任。
+4. 输入 JumpServer 用户名和已授权的目标 Linux 账号，选择资产后自动生成 `用户@账号@资产UUID`，防止同名、同地址资产混淆。列表包含其他协议的资产，请选择可通过 SSH 连接的主机。点击「读取规则」预览并确认命令后才发起 SSH 操作。API 令牌不用于 SSH 登录。
+
+Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and supply a personal Token or temporary Bearer token. Leave search blank to list authorized assets, or search by name, address or comment. Enter the JumpServer user and authorized SSH account to select an asset by UUID. SSH authentication is separate.
+
 ## 远端 Linux 兼容性 / Remote hosts
 
 | 目标系统 | 保存方式（在 sudo shell 内） | 开机恢复所需服务 |
@@ -34,10 +43,10 @@ Select **English** and **Light / Dark** in the top-right toolbar. Both preferenc
 
 工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows、macOS、Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；六个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.3.0 为例）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.4.0 为例）：
 
 ```powershell
 git push origin main
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```

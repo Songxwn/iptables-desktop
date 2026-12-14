@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod appearance;
+mod assets;
 mod remote;
 mod rules;
 
@@ -105,6 +106,7 @@ type Output = Result<(String, String), String>;
 
 #[derive(Default)]
 struct Desk {
+    assets: assets::Browser,
     prefs: Preferences,
     save_error: bool,
     conn: Connection,
@@ -241,13 +243,28 @@ impl Desk {
             "host.example.com",
         );
         field(ui, l.t("SSH 端口", "SSH port"), &mut self.conn.port, "22");
+        if before.0.host != self.conn.host || mode != self.conn.mode {
+            if self.assets.selected.is_some() {
+                self.conn.login.clear();
+            }
+            self.assets = assets::Browser::default();
+        }
         if js {
+            if primary(ui, l.t("浏览 / 搜索我的资产", "Browse my assets")) {
+                self.assets.show(&self.conn.host, &self.conn.login);
+            }
             field(
                 ui,
                 l.t("完整资产登录名", "Asset login"),
                 &mut self.conn.login,
                 l.t("用户@账号@资产", "user@account@asset"),
             );
+            if before.0.login != self.conn.login {
+                self.assets.selected = None;
+            }
+            if let Some(asset) = &self.assets.selected {
+                ui.colored_label(accent(ui), asset);
+            }
         } else {
             field(
                 ui,
@@ -713,7 +730,10 @@ impl eframe::App for Desk {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.add_enabled_ui(
-                    self.pending.is_none() && self.running.is_none() && self.draft.is_none(),
+                    !self.assets.open
+                        && self.pending.is_none()
+                        && self.running.is_none()
+                        && self.draft.is_none(),
                     |ui| {
                         egui::ScrollArea::vertical().show(ui, |ui| self.sidebar(ui));
                     },
@@ -728,6 +748,21 @@ impl eframe::App for Desk {
             .show(ctx, |ui| {
                 card(ui).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
+                    if self.assets.open {
+                        let choice = egui::ScrollArea::vertical()
+                            .id_salt("asset-browser")
+                            .show(ui, |ui| self.assets.ui(ui, l))
+                            .inner;
+                        if let Some(login) = choice {
+                            self.conn.login = login;
+                            self.clear();
+                            self.view = 0;
+                            self.search.clear();
+                            self.failed = false;
+                            self.status = "连接或表已切换，请读取规则。".into();
+                        }
+                        return;
+                    }
                     if self.running.is_some() {
                         ui.spinner();
                         ui.label(l.t("正在执行已确认的命令…", "Running confirmed command…"));
@@ -735,6 +770,9 @@ impl eframe::App for Desk {
                     }
                     if let Some((task, req)) = &self.pending {
                         ui.heading(l.t("执行前确认", "Review command"));
+                        if let Some(asset) = &self.assets.selected {
+                            ui.strong(asset);
+                        }
                         ui.label(match task {
                             Task::Read => l.t(
                                 "识别远端系统并读取当前表。",
