@@ -294,14 +294,17 @@ mod tests {
             rule.comment = "LAN 'network' $HOME".into();
             for (number, delete, op) in [(0, false, "-A"), (1, false, "-R"), (1, true, "-D")] {
                 rule.number = number;
+                if delete {
+                    // Deletion uses the serialized rule, as it would after loading the remote table.
+                    rule.advanced = true;
+                    rule.spec = "-j SNAT --to-source 192.0.2.42 -m comment --comment \"LAN 'network' $HOME\"".into();
+                }
                 let action = rule.action("nat", delete).unwrap();
                 let out = run(rules::guarded("nat", snapshot, &action), false);
                 assert!(out.status.success(), "{out:?}");
                 let args = String::from_utf8(out.stdout).unwrap();
                 assert!(args.lines().any(|a| a == op));
-                if !delete {
-                    assert!(args.contains(&rule.comment));
-                }
+                assert!(args.contains(&rule.comment));
                 assert!(!run(rules::guarded("nat", "stale", &action), false)
                     .status
                     .success());
