@@ -69,10 +69,10 @@ jobs:
             Linux)
               cp "$bin" package/
               cp iptables-config-tool.desktop package/
-              for pair in 16:16x16 32:32x32 64:64x64 128:128x128 256:256x256 512:512x512; do
-                dir="package/share/icons/hicolor/${pair#*:}/apps"
+              for pair in 16x16:icon_16x16.png 32x32:icon_32x32.png 64x64:icon_32x32@2x.png 128x128:icon_128x128.png 256x256:icon_256x256.png 512x512:icon_512x512.png; do
+                dir="package/share/icons/hicolor/${pair%%:*}/apps"
                 mkdir -p "$dir"
-                cp "assets/AppIcon.iconset/icon_${pair%%:*}x${pair%%:*}.png" "$dir/iptables-config-tool.png"
+                cp "assets/AppIcon.iconset/${pair#*:}" "$dir/iptables-config-tool.png"
               done
               tar -czf "$NAME.tar.gz" -C package .
               ;;
