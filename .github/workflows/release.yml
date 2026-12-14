@@ -1,0 +1,97 @@
+name: Desktop CI and Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-gnu }
+          - { runner: windows-2025, platform: windows, arch: amd64, target: x86_64-pc-windows-msvc }
+          - { runner: windows-2025, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc }
+          - { runner: macos-15, platform: macos, arch: amd64, target: x86_64-apple-darwin }
+          - { runner: macos-15, platform: macos, arch: arm64, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      NAME: NAT-Desk-${{ matrix.platform }}-${{ matrix.arch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Install Rust and verified Chinese font
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+          base=https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans
+          curl -fsSL --retry 3 "$base/SubsetOTF/SC/NotoSansSC-Regular.otf" -o NotoSansSC-Regular.otf
+          curl -fsSL --retry 3 "$base/LICENSE" -o FONT-LICENSE.txt
+          python3 -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('NotoSansSC-Regular.otf').read_bytes()).hexdigest() == 'faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9'"
+      - name: Test
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo test --locked --release --target "$TARGET"
+      - name: Build
+        run: cargo build --locked --release --target "$TARGET"
+      - name: Package
+        run: |
+          mkdir package
+          cp README.md FONT-LICENSE.txt package/
+          bin="target/$TARGET/release/iptables-desktop"
+          case "$RUNNER_OS" in
+            Windows)
+              cp "$bin.exe" package/NAT-Desk.exe
+              pwsh -NoProfile -Command 'Compress-Archive -Path package/* -DestinationPath "$env:NAME.zip"'
+              ;;
+            macOS)
+              app='package/NAT Desk.app/Contents'
+              mkdir -p "$app/MacOS"
+              cp "$bin" "$app/MacOS/iptables-desktop"
+              cp Info.plist "$app/Info.plist"
+              codesign --force --sign - 'package/NAT Desk.app'
+              ditto -c -k package "$NAME.zip"
+              ;;
+            Linux)
+              cp "$bin" package/
+              tar -czf "$NAME.tar.gz" -C package .
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: NAT-Desk-*.*
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(find . -type f | wc -l)" -eq 6
+          sha256sum NAT-Desk-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes NAT-Desk-* SHA256SUMS.txt

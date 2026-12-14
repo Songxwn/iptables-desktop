@@ -1,0 +1,98 @@
+use std::process::{Command, Stdio};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode {
+    #[default]
+    Direct,
+    Proxy,
+    JumpServer,
+}
+
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Connection {
+    pub mode: Mode,
+    pub host: String,
+    pub user: String,
+    pub port: String,
+    pub proxy: String,
+    pub login: String,
+}
+
+pub struct Request {
+    args: Vec<String>,
+    pub command: String,
+}
+
+impl Connection {
+    pub fn request(&self, command: String) -> Result<Request, String> {
+        let valid = |s: &str, extra: &str| {
+            !s.is_empty()
+                && !s.starts_with('-')
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c) || extra.contains(c))
+        };
+        let user = if self.mode == Mode::JumpServer {
+            &self.login
+        } else {
+            &self.user
+        };
+        if !valid(&self.host, ":") || !valid(user, "@:+") {
+            return Err("请检查主机名和 SSH 登录名".into());
+        }
+        if self.port.parse::<u16>().unwrap_or(0) == 0 {
+            return Err("端口应为 1–65535".into());
+        }
+        let mut args: Vec<String> = [
+            "-T",
+            "-n",
+            "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=yes",
+            "-oConnectTimeout=12",
+            "-oServerAliveInterval=10",
+            "-oServerAliveCountMax=2",
+            "-p",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        args.push(self.port.clone());
+        if self.mode == Mode::Proxy {
+            if !valid(&self.proxy, "@:[]") {
+                return Err("请填写跳板，例如 admin@bastion:22".into());
+            }
+            args.extend(["-J".into(), self.proxy.clone()]);
+        }
+        args.extend(["-l".into(), user.clone(), self.host.clone()]);
+        Ok(Request { args, command })
+    }
+}
+
+impl Request {
+    pub fn preview(&self) -> String {
+        format!("ssh {}\n\n远端命令\n{}", self.args.join(" "), self.command)
+    }
+
+    pub fn run(self) -> Result<(String, String), String> {
+        let mut ssh = Command::new("ssh");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            ssh.creation_flags(0x08000000);
+        }
+        let out = ssh
+            .args(self.args)
+            .arg(self.command)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("无法运行 OpenSSH：{e}"))?;
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8(out.stdout).map_err(|_| "远端输出不是 UTF-8")?;
+        if !out.status.success() {
+            return Err(format!(
+                "SSH / 远端命令失败 ({})\n{stderr}\n{stdout}",
+                out.status
+            ));
+        }
+        Ok((stdout, stderr))
+    }
+}
