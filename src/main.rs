@@ -34,7 +34,11 @@ mod tests {
         let command = desk.rows[0].action("nat", false).unwrap();
         for dark in [true, false] {
             for english in [true, false] {
-                desk.prefs = Preferences { english, dark };
+                desk.prefs = Preferences {
+                    english,
+                    dark,
+                    motion: true,
+                };
                 desk.prefs.apply(&ctx);
                 let _ = ctx.run(egui::RawInput::default(), |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
@@ -96,6 +100,7 @@ fn main() -> eframe::Result {
                 },
                 table: "nat",
                 status: "填写连接信息，点击「读取规则」并确认命令。".into(),
+                view_seen: u8::MAX,
                 ..Default::default()
             }))
         }),
@@ -149,15 +154,12 @@ struct Desk {
     show_full: bool,
     loaded: bool,
     failed: bool,
+    view_seen: u8,
+    view_start: f32,
 }
 
 fn primary(ui: &mut Ui, label: &str) -> bool {
-    ui.add(
-        egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
-            .fill(rgb(0x305fd4))
-            .stroke(egui::Stroke::NONE),
-    )
-    .clicked()
+    appearance::primary_button(ui, true, label)
 }
 
 fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
@@ -171,6 +173,30 @@ fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
 }
 
 impl Desk {
+    fn anim_time(&self, ctx: &egui::Context) -> f32 {
+        if self.prefs.motion {
+            ctx.input(|i| i.time) as f32
+        } else {
+            0.0
+        }
+    }
+
+    fn view_tag(&self) -> u8 {
+        if self.assets.open {
+            3
+        } else if self.export.open && self.pending.is_none() && self.running.is_none() {
+            4
+        } else if self.running.is_some() {
+            1
+        } else if self.pending.is_some() {
+            2
+        } else if self.draft.is_some() {
+            5
+        } else {
+            6
+        }
+    }
+
     fn clear(&mut self) {
         self.system = None;
         self.detected = None;
@@ -590,8 +616,9 @@ impl Desk {
         ui.separator();
         if self.chains.is_empty() {
             ui.add_space((ui.available_height() * 0.24).min(120.));
+            let time = self.anim_time(ui.ctx());
             ui.vertical_centered(|ui| {
-                appearance::network(ui);
+                appearance::network(ui, time);
                 ui.heading(l.t("等待读取远程规则", "Load your remote rules"));
                 ui.label(l.t(
                     "填写左侧连接信息，点击「读取规则」并确认命令。",
@@ -847,6 +874,7 @@ impl eframe::App for Desk {
             }
         }
         let previous = self.prefs;
+        let time = self.anim_time(ctx);
         egui::TopBottomPanel::top("toolbar")
             .exact_height(64.)
             .frame(
@@ -854,7 +882,23 @@ impl eframe::App for Desk {
                     .fill(ctx.style().visuals.panel_fill)
                     .inner_margin(egui::Margin::symmetric(20, 0)),
             )
-            .show(ctx, |ui| self.prefs.header(ui));
+            .show(ctx, |ui| {
+                self.prefs.header(ui, self.running.is_some(), time);
+                let rect = ui.max_rect();
+                let line = ctx.style().visuals.window_stroke.color;
+                ui.painter()
+                    .hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, line));
+                if self.prefs.motion {
+                    appearance::shimmer(
+                        ui.painter(),
+                        rect.left(),
+                        rect.right(),
+                        rect.bottom(),
+                        ctx.style().visuals.selection.stroke.color,
+                        time,
+                    );
+                }
+            });
         let l = self.prefs;
         if previous != l {
             l.apply(ctx);
@@ -868,36 +912,49 @@ impl eframe::App for Desk {
                     .inner_margin(egui::Margin::symmetric(20, 10)),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(110.)
-                    .show(ui, |ui| {
-                        let msg = if self.loaded {
-                            if l.english {
-                                format!(
-                                    "Loaded {} rules across {} chains.{}",
-                                    self.rows.len(),
-                                    self.chains.len(),
-                                    self.status
-                                )
+                let t = time;
+                ui.horizontal(|ui| {
+                    let pulse = if self.prefs.motion {
+                        0.55 + 0.45 * (t * 3.2).sin()
+                    } else {
+                        1.0
+                    };
+                    let dot = if self.failed { danger(ui) } else { accent(ui) };
+                    ui.colored_label(dot.gamma_multiply(pulse), RichText::new("●").size(10.));
+                    egui::ScrollArea::vertical()
+                        .max_height(110.)
+                        .show(ui, |ui| {
+                            let msg = if self.loaded {
+                                if l.english {
+                                    format!(
+                                        "Loaded {} rules across {} chains.{}",
+                                        self.rows.len(),
+                                        self.chains.len(),
+                                        self.status
+                                    )
+                                } else {
+                                    format!(
+                                        "已读取 {} 条规则，{} 条链。{}",
+                                        self.rows.len(),
+                                        self.chains.len(),
+                                        self.status
+                                    )
+                                }
                             } else {
-                                format!(
-                                    "已读取 {} 条规则，{} 条链。{}",
-                                    self.rows.len(),
-                                    self.chains.len(),
-                                    self.status
-                                )
-                            }
-                        } else {
-                            l.message(&self.status)
-                        };
-                        ui.colored_label(if self.failed { danger(ui) } else { accent(ui) }, msg);
-                        if self.save_error {
+                                l.message(&self.status)
+                            };
                             ui.colored_label(
-                                danger(ui),
-                                l.t("无法保存外观设置", "Could not save appearance settings."),
+                                if self.failed { danger(ui) } else { accent(ui) },
+                                msg,
                             );
-                        }
-                    });
+                            if self.save_error {
+                                ui.colored_label(
+                                    danger(ui),
+                                    l.t("无法保存外观设置", "Could not save appearance settings."),
+                                );
+                            }
+                        });
+                });
             });
         egui::SidePanel::left("connection")
             .exact_width(264.)
@@ -925,6 +982,20 @@ impl eframe::App for Desk {
                     .inner_margin(18),
             )
             .show(ctx, |ui| {
+                appearance::ambient(ui, time);
+                let tag = self.view_tag();
+                if tag != self.view_seen {
+                    self.view_seen = tag;
+                    self.view_start = time;
+                }
+                let progress = if self.prefs.motion {
+                    ((time - self.view_start) / 0.24).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let eased = 1.0 - (1.0 - progress).powi(3);
+                ui.add_space((1.0 - eased) * 14.0);
+                ui.set_opacity(0.2 + 0.8 * eased);
                 card(ui).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     if self.assets.open {
@@ -962,8 +1033,12 @@ impl eframe::App for Desk {
                         return;
                     }
                     if self.running.is_some() {
-                        ui.spinner();
-                        ui.label(l.t("正在执行已确认的命令…", "Running confirmed command…"));
+                        let t = self.anim_time(ctx);
+                        appearance::activity(
+                            ui,
+                            t,
+                            l.t("正在执行已确认的命令…", "Running confirmed command…"),
+                        );
                         return;
                     }
                     if let Some((task, req)) = &self.pending {
@@ -1073,6 +1148,13 @@ impl eframe::App for Desk {
                         self.list(ui);
                     }
                 });
+                if progress < 1.0 {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                }
             });
+        if self.prefs.motion && ctx.input(|i| i.focused) {
+            // Keep the ambient hero animations running at a calm ~30 fps.
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        }
     }
 }

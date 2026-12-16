@@ -413,13 +413,11 @@ impl State {
         ));
         let tables = self.tables();
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !tables.is_empty(),
-                    egui::Button::new(l.t("读取并生成命令", "Load and build commands")),
-                )
-                .clicked()
-            {
+            if crate::appearance::primary_button(
+                ui,
+                !tables.is_empty(),
+                l.t("读取并生成命令", "Load and build commands"),
+            ) {
                 request = Some(Request::Load(tables));
             }
             if ui.button(l.t("返回", "Back")).clicked() {
@@ -534,6 +532,7 @@ mod tests {
         let en = Preferences {
             english: true,
             dark: false,
+            motion: true,
         };
         assert!(matches!(
             parse(

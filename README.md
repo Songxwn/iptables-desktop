@@ -4,9 +4,22 @@ Rust / egui 桌面客户端，通过系统 OpenSSH 管理 Linux 服务器的 IPv
 
 ### 语言与外观 / Language & appearance
 
-右上角选择 **中文 / English** 和 **浅色 / 深色**，无需重启。两项偏好保存在系统用户配置目录的 `iptables-config-tool/appearance.conf`。切换时保留编辑内容、搜索条件及待确认命令。命令、规则备注和服务器输出保留原文。
+右上角选择 **中文 / English** 和 **浅色 / 深色**，无需重启。两项偏好以及「动效」开关保存在系统用户配置目录的 `iptables-config-tool/appearance.conf`。切换时保留编辑内容、搜索条件及待确认命令。命令、规则备注和服务器输出保留原文。
 
-Select **English** and **Light / Dark** in the top-right toolbar. Both preferences persist across restarts. Switching preserves drafts, filters and pending commands. Remote output, comments and commands stay in their original language.
+The top-right toolbar switches **中文 / English**, **Light / Dark** and **Motion** without restarting. Preferences live in `iptables-config-tool/appearance.conf`. Switching preserves drafts, filters and pending commands. Remote output, comments and commands stay in their original language.
+
+### 动态效果 / Motion
+
+开启「动效」（默认开启）时界面包含以下动画，关闭后全部静止以节省资源：
+
+- 顶部 Logo 的光泽扫过、工具栏底部的流光线条。
+- 主区域背景中缓慢漂移的蓝、青、紫三色光晕（卡片略透明以便透出）。
+- 空状态网络拓扑图：数据包沿链路流动、节点呼吸发光、中心环旋转、涟漪扩散。
+- 主按钮悬停时浮现柔和光晕。
+- 执行远程命令时的雷达波纹、跳动圆点与不定进度条。
+- 切换视图（列表、编辑、确认、导出、执行中）时的淡入上滑过渡，以及状态栏呼吸圆点。
+
+动画约 30 fps 重绘，窗口失去焦点时暂停。系统未提供「减少动态效果」自动检测，需要时请手动关闭「动效」。
 
 ## 使用
 
@@ -93,10 +106,10 @@ Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and s
 
 工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；四个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.10.0 为例）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.11.0 为例）：
 
 ```powershell
 git push origin main
-git tag v0.10.0
-git push origin v0.10.0
+git tag v0.11.0
+git push origin v0.11.0
 ```
