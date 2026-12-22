@@ -43,6 +43,14 @@ The Windows setup `.exe` always shows a destination folder page and defaults to 
 5. 修改使用原链中的真实序号（`-R`）。删除采用**完整规则精确匹配**（`iptables -D 链 完整规则参数`），不再按序号删除，避免列表过期或顺序变化时误删相邻规则。快照校验与修改作为同一批命令执行；若远端当前表与上次读取不符，会停止并提示刷新。校验与操作之间并非原子事务，应避免同时用其他工具修改。已有完全相同的重复规则时，iptables 会删除第一个匹配项。执行后重新读取核对。
 6. 「保存到服务器」导出**所有 IPv4 表**。读取时根据 `/etc/os-release` 的 ID 选择格式，识别失败时需手动指定；确认页显示实际路径及命令。保存时复核系统类型，创建缺失目录，检查导出成功且包含 `COMMIT` 后才用同目录临时文件替换旧文件。
 
+## SSH 执行日志 / SSH logs
+
+点击底部状态栏「执行日志」，可在 SSH 执行期间查看目标和已用时间。记录从点击「确认执行」起计时，包含连接、认证和等待返回的时间。命令结束后可展开查看退出码、标准输出、错误输出及应用诊断。`exit 0` 只表示 SSH 进程成功退出，如果返回内容解析失败，操作仍标为失败。
+
+默认显示 iptables 摘要，勾选「完整命令」可查看实际发送的 sudo 命令。可搜索主机、命令或输出，筛选失败、复制单条记录或导出匹配的 `.log`。日志仅在本次运行中保留最近 100 条，各文本字段最多保留 16 KiB，截断处有标记。清空只移除已完成记录。日志不采集 SSH 环境和认证参数；规则、主机地址和远端输出可能包含内部信息，分享前请核对。
+
+Open **SSH logs** in the status bar to inspect operations, elapsed time, exit codes, stdout, stderr and diagnostics. Search, filter failures, copy an entry or export the matching records. The last 100 entries are held in memory only.
+
 ## 备份导出 / Backup export
 
 左侧「打开备份导出」可勾选要导出的表（默认 `nat`、`filter`、`mangle`、`raw`，`security` 多数主机没有所以默认不勾），通过一次只读 SSH 请求读取后生成命令行文本，可复制或保存为 `.txt` 文件。文件名形如 `iptables-backup-<主机>-<时间>.txt`。
@@ -106,10 +114,10 @@ Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and s
 
 工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；四个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.11.0 为例）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.12.0 为例）：
 
 ```powershell
 git push origin main
-git tag v0.11.0
-git push origin v0.11.0
+git tag v0.12.0
+git push origin v0.12.0
 ```

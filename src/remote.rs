@@ -142,7 +142,7 @@ impl Request {
         &self.script
     }
 
-    pub fn run(self, password: zeroize::Zeroizing<String>) -> Result<(String, String), String> {
+    pub fn run(self, password: zeroize::Zeroizing<String>) -> Result<std::process::Output, String> {
         let mut ssh = Command::new("ssh");
         ssh.env_remove("NAT_DESK_CHANNEL")
             .env_remove("NAT_DESK_PROXY");
@@ -174,21 +174,11 @@ impl Request {
             use std::os::windows::process::CommandExt;
             ssh.creation_flags(0x08000000);
         }
-        let out = ssh
-            .args(self.args)
+        ssh.args(self.args)
             .arg(self.command)
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("无法运行 OpenSSH：{e}"))?;
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let stdout = String::from_utf8(out.stdout).map_err(|_| "远端输出不是 UTF-8")?;
-        if !out.status.success() {
-            return Err(format!(
-                "SSH / 远端命令失败 ({})\n{stderr}\n{stdout}",
-                out.status
-            ));
-        }
-        Ok((stdout, stderr))
+            .map_err(|e| format!("无法运行 OpenSSH：{e}"))
     }
 }
 

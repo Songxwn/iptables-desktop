@@ -4,6 +4,7 @@ mod appearance;
 mod askpass;
 mod assets;
 mod export;
+mod history;
 mod remote;
 mod rules;
 mod sessions;
@@ -127,10 +128,11 @@ enum Task {
     Export,
 }
 
-type Output = Result<(String, String), String>;
+type Output = Result<std::process::Output, String>;
 
 #[derive(Default)]
 struct Desk {
+    history: history::History,
     export: export::State,
     sessions: sessions::Sessions,
     password: zeroize::Zeroizing<String>,
@@ -226,6 +228,24 @@ impl Desk {
     }
 
     fn finish(&mut self, task: Task, output: Output) {
+        let decoded = output.and_then(|out| {
+            self.history.capture(&out, &self.password, &self.conn.key);
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8(out.stdout).map_err(|_| "远端输出不是 UTF-8")?;
+            if !out.status.success() {
+                return Err(format!(
+                    "SSH / 远端命令失败 ({})\n{stderr}\n{stdout}",
+                    out.status
+                ));
+            }
+            Ok((stdout, stderr))
+        });
+        self.apply_result(task, decoded);
+        self.history
+            .complete(self.failed, &self.status, &self.password, &self.conn.key);
+    }
+
+    fn apply_result(&mut self, task: Task, output: Result<(String, String), String>) {
         if task == Task::Export {
             // A backup export is a read-only side panel; it must not touch the loaded rules.
             let outcome = output.and_then(|(stdout, stderr)| {
@@ -248,6 +268,8 @@ impl Desk {
                     };
                 }
                 Err(message) => {
+                    self.history
+                        .detail(&message, &self.password, &self.conn.key);
                     self.export.fail(message);
                     self.failed = true;
                     self.status = self
@@ -914,6 +936,7 @@ impl eframe::App for Desk {
             .show(ctx, |ui| {
                 let t = time;
                 ui.horizontal(|ui| {
+                    self.history.button(ui, l);
                     let pulse = if self.prefs.motion {
                         0.55 + 0.45 * (t * 3.2).sin()
                     } else {
@@ -1125,6 +1148,7 @@ impl eframe::App for Desk {
                         self.show_full = show_full;
                         if primary(ui, l.t("确认执行", "Confirm and run")) {
                             let (task, request) = self.pending.take().unwrap();
+                            self.history.start(task,&self.conn,&request,&self.password);
                             let (tx, rx) = mpsc::channel();
                             let ctx = ctx.clone();
                             let password = if self.conn.auth == Auth::Password {
@@ -1152,6 +1176,7 @@ impl eframe::App for Desk {
                     ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
             });
+        self.history.window(ctx, l);
         if self.prefs.motion && ctx.input(|i| i.focused) {
             // Keep the ambient hero animations running at a calm ~30 fps.
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
