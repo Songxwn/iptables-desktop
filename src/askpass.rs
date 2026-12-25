@@ -17,6 +17,7 @@ enum Kind {
     Password,
     Passphrase,
     Otp,
+    Choice,
     Other,
 }
 
@@ -24,6 +25,10 @@ enum Kind {
 // OTP/MFA prompts and combined password+OTP prompts always open their own input window.
 fn classify(prompt: &str) -> Kind {
     let text = prompt.to_ascii_lowercase();
+    // JumpServer MFA option menus and login-confirmation questions expect a choice, not a secret.
+    if text.contains("option>") || (text.contains("continue") && text.contains("[y/n]")) {
+        return Kind::Choice;
+    }
     let one_time_password = [
         "one-time password",
         "one time password",
@@ -181,12 +186,17 @@ impl eframe::App for Prompt {
             (Kind::Password, true) => l.t("输入 JumpServer 密码", "Enter JumpServer password"),
             (Kind::Password, false) => l.t("输入 SSH 密码", "Enter SSH password"),
             (Kind::Passphrase, _) => l.t("输入私钥口令", "Enter key passphrase"),
+            (Kind::Choice, _) => l.t(
+                "选择验证方式 / 确认登录",
+                "Choose verification / confirm login",
+            ),
             (Kind::Other, _) => l.t("SSH 身份验证", "SSH authentication"),
         };
         let hint = match self.kind {
             Kind::Otp => l.t("动态口令 / 验证码", "OTP / verification code"),
             Kind::Password => l.t("登录密码", "Login password"),
             Kind::Passphrase => l.t("私钥口令", "Key passphrase"),
+            Kind::Choice => l.t("按上方提示输入序号或 y/n", "Enter the option number or y/n"),
             Kind::Other => l.t("按上方提示输入", "Enter the requested value"),
         };
         let note = match self.kind {
@@ -215,7 +225,10 @@ impl eframe::App for Prompt {
                 });
                 let input = ui.add(
                     egui::TextEdit::singleline(&mut *self.secret)
-                        .password(self.kind != Kind::Otp)
+                        .password(matches!(
+                            self.kind,
+                            Kind::Password | Kind::Passphrase | Kind::Other
+                        ))
                         .desired_width(f32::INFINITY)
                         .hint_text(hint),
                 );
@@ -270,6 +283,7 @@ pub fn run() -> eframe::Result {
         Kind::Otp => "iptables-config-tool · OTP",
         Kind::Password => "iptables-config-tool · SSH password",
         Kind::Passphrase => "iptables-config-tool · SSH key",
+        Kind::Choice => "iptables-config-tool · SSH confirmation",
         Kind::Other => "iptables-config-tool · OpenSSH",
     };
     let options = eframe::NativeOptions {
@@ -387,6 +401,14 @@ mod tests {
         );
         assert_eq!(classify("私钥口令："), Kind::Passphrase);
         assert_eq!(classify("Enter PIN: "), Kind::Other);
+        assert_eq!(
+            classify("(alice@jms) \n1. TOTP\n2. SMS\nOption> "),
+            Kind::Choice
+        );
+        assert_eq!(
+            classify("(alice@jms) Do you want to continue [Y/n]? : "),
+            Kind::Choice
+        );
     }
 
     #[test]

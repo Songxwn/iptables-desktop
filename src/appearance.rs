@@ -580,11 +580,87 @@ const MESSAGES: &[(&str, &str)] = &[
         "Enter a jump host, e.g. admin@bastion:22",
     ),
     ("无法运行 OpenSSH：", "Cannot run OpenSSH: "),
+    (
+        "请检查 JumpServer 用户名（不能包含 @ 或 #）",
+        "Check the JumpServer username (it cannot contain @ or #).",
+    ),
+    (
+        "请填写要在 JumpServer 终端选择的资产（地址或名称）",
+        "Enter the asset address or name to select in the JumpServer terminal.",
+    ),
+    ("资产或账号不能包含控制字符", "Asset and account fields cannot contain control characters."),
+    (
+        "JumpServer SSH 登录或菜单启动失败。",
+        "JumpServer SSH login or menu startup failed.",
+    ),
+    (
+        "等待 JumpServer 登录或 Opt> 菜单超时。",
+        "Timed out waiting for JumpServer login or the Opt> menu.",
+    ),
+    (
+        "无法向 JumpServer 会话发送菜单输入：",
+        "Cannot send menu input to the JumpServer session: ",
+    ),
+    (
+        "JumpServer SSH 会话已结束，未能进入目标资产。",
+        "JumpServer SSH session ended before entering the target asset.",
+    ),
+    (
+        "等待 JumpServer 菜单响应超时。",
+        "Timed out waiting for the JumpServer menu.",
+    ),
+    (
+        "JumpServer 菜单没有找到匹配的资产，或返回了初始菜单。",
+        "JumpServer menu did not find a matching asset or returned to the initial menu.",
+    ),
+    (
+        "检测到 JumpServer TUI 模式，但未能切换到 Opt> 文本菜单。",
+        "JumpServer TUI mode was detected, but switching to the Opt> text menu failed.",
+    ),
+    (
+        "JumpServer 菜单返回了未预期的提示。",
+        "JumpServer menu returned an unexpected prompt.",
+    ),
+    (
+        "JumpServer 菜单未能进入目标资产会话，已返回菜单。",
+        "JumpServer did not enter the target asset session and returned to the menu.",
+    ),
+    (
+        "JumpServer 菜单交互步骤过多，已停止。",
+        "Too many JumpServer menu steps; stopped.",
+    ),
+    (
+        "未在 JumpServer 资产列表中找到「",
+        "Asset not found in the JumpServer list: ",
+    ),
+    (
+        "目标资产未提供可用的 SSH 协议。",
+        "The target asset does not offer an SSH protocol.",
+    ),
+    (
+        "未在目标资产账号列表中找到「",
+        "Account not found in the target asset's account list: ",
+    ),
+    (
+        "目标资产账号需要手动输入密码，当前仅支持 JumpServer 中已托管凭据的账号。",
+        "This asset account needs a manual password; only accounts with stored credentials are supported.",
+    ),
+    (
+        "等待目标资产命令执行结果超时。",
+        "Timed out waiting for the command result from the target asset.",
+    ),
+    (
+        "目标资产会话在返回结果前已结束。",
+        "The target asset session ended before returning a result.",
+    ),
+    ("无法打开 OpenSSH 标准输入", "Cannot open OpenSSH stdin."),
+    ("无法读取 OpenSSH 标准输出", "Cannot read OpenSSH stdout."),
+    ("无法读取 OpenSSH 错误输出", "Cannot read OpenSSH stderr."),
     ("远端输出不是 UTF-8", "Remote output is not UTF-8."),
     ("SSH / 远端命令失败", "SSH / remote command failed"),
     (
-        "输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 直连设置",
-        "Expected iptables -S output. Check the SSH banner or JumpServer settings.",
+        "输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 菜单设置",
+        "Expected iptables -S output. Check the SSH banner or JumpServer menu settings.",
     ),
     ("无法识别规则：", "Unrecognized rule: "),
     ("未收到链信息", "No chains returned."),

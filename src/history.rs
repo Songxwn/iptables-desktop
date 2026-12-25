@@ -128,9 +128,13 @@ impl History {
             Mode::JumpServer => "JumpServer".to_owned(),
         };
         let login = if conn.mode == Mode::JumpServer {
-            &conn.login
+            if conn.account.trim().is_empty() {
+                format!("{} → {}", conn.user, conn.asset)
+            } else {
+                format!("{} → {}@{}", conn.user, conn.asset, conn.account)
+            }
         } else {
-            &conn.user
+            conn.user.clone()
         };
         self.next += 1;
         self.entries.push_front(Entry {

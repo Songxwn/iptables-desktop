@@ -49,8 +49,8 @@ impl Problem {
             }
             Self::Banner => l
                 .t(
-                    "输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 直连设置",
-                    "Expected iptables -S output. Check the SSH banner or JumpServer settings.",
+                    "输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 菜单设置",
+                    "Expected iptables -S output. Check the SSH banner or JumpServer menu settings.",
                 )
                 .into(),
             Self::Line(line) => format!(

@@ -74,10 +74,13 @@ impl Sessions {
             }
         };
         match serde_json::from_slice(&bytes).map_err(io::Error::other) {
-            Ok(items) => Self {
-                items,
-                ..Default::default()
-            },
+            Ok(mut items) => {
+                migrate(&mut items);
+                Self {
+                    items,
+                    ..Default::default()
+                }
+            }
             Err(e) => Self {
                 blocked: true,
                 error: Some(e.to_string()),
@@ -187,10 +190,14 @@ impl Sessions {
                 if config.mode != Mode::Proxy {
                     config.proxy.clear();
                 }
-                if config.mode != Mode::JumpServer {
+                if config.mode == Mode::JumpServer {
                     config.login.clear();
+                    config.proxy.clear();
                 } else {
-                    config.user.clear();
+                    config.login.clear();
+                    config.asset.clear();
+                    config.asset_name.clear();
+                    config.account.clear();
                 }
                 let profile = Profile {
                     conn: config,
@@ -237,9 +244,80 @@ impl Sessions {
     }
 }
 
+fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// v0.13 and earlier stored `user@account@assetUUID` for direct login. The Opt> menu
+/// searches by address/name, so keep the username/account and drop unusable UUID targets.
+fn migrate(items: &mut BTreeMap<String, Profile>) {
+    for profile in items.values_mut() {
+        let conn = &mut profile.conn;
+        if conn.mode != Mode::JumpServer {
+            continue;
+        }
+        if conn.asset.trim().is_empty() && !conn.login.trim().is_empty() {
+            let parts: Vec<&str> = conn.login.trim().split('@').collect();
+            if parts.len() >= 3 {
+                if conn.user.trim().is_empty() {
+                    conn.user = parts[0].to_string();
+                }
+                if conn.account.trim().is_empty() {
+                    conn.account = parts[1].to_string();
+                }
+                let target = parts[2..].join("@");
+                conn.asset = if is_uuid(&target) {
+                    String::new()
+                } else {
+                    target
+                };
+            }
+        }
+        conn.login.clear();
+        conn.proxy.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_jumpserver_login_is_migrated_for_the_menu_flow() {
+        let mut items = BTreeMap::new();
+        let mut legacy = Profile::default();
+        legacy.conn.mode = Mode::JumpServer;
+        legacy.conn.login = "alice@ops@10.0.0.5".into();
+        items.insert("address".into(), legacy);
+        let mut uuid = Profile::default();
+        uuid.conn.mode = Mode::JumpServer;
+        uuid.conn.login = "alice@ops@12345678-1234-1234-1234-123456789abc".into();
+        items.insert("uuid".into(), uuid);
+        migrate(&mut items);
+        let address = &items["address"].conn;
+        assert_eq!(
+            (
+                address.user.as_str(),
+                address.account.as_str(),
+                address.asset.as_str()
+            ),
+            ("alice", "ops", "10.0.0.5")
+        );
+        assert!(address.login.is_empty());
+        let uuid = &items["uuid"].conn;
+        assert_eq!(
+            (uuid.user.as_str(), uuid.account.as_str()),
+            ("alice", "ops")
+        );
+        assert!(uuid.asset.is_empty() && uuid.login.is_empty());
+    }
+
     #[test]
     fn profiles_survive_update_and_deletion() {
         let dir = tempfile::tempdir().unwrap();
@@ -254,6 +332,10 @@ mod tests {
         p.conn.mode = Mode::JumpServer;
         p.conn.auth = Auth::Key;
         p.conn.key = "/home/demo/.ssh/id_ed25519".into();
+        p.conn.user = "alice".into();
+        p.conn.asset = "10.0.0.5".into();
+        p.conn.asset_name = "db".into();
+        p.conn.account = "ops".into();
         sessions.write_to(file.clone(), Some(p.clone())).unwrap();
         p.conn.port = "2222".into();
         sessions.write_to(file.clone(), Some(p.clone())).unwrap();

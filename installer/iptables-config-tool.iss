@@ -1,10 +1,10 @@
 ; Inno Setup 6 script for iptables-config-tool (Windows installer).
 ; ISCC is invoked with /DArm64Build=1 for the ARM64 installer; the version is passed by CI.
 #ifndef AppVersion
-#define AppVersion "0.13.0"
+#define AppVersion "0.14.0"
 #endif
 #ifndef AppFileVersion
-#define AppFileVersion "0.13.0.0"
+#define AppFileVersion "0.14.0.0"
 #endif
 #define AppName "iptables-config-tool"
 #define ExeName "iptables-config-tool.exe"

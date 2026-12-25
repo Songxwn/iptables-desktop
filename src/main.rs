@@ -5,6 +5,7 @@ mod askpass;
 mod assets;
 mod export;
 mod history;
+mod jumpserver;
 mod remote;
 mod rules;
 mod sessions;
@@ -342,7 +343,7 @@ impl Desk {
             (Mode::Proxy, l.t("SSH 跳板 · ProxyJump", "SSH ProxyJump")),
             (
                 Mode::JumpServer,
-                l.t("JumpServer SSH 资产直连", "JumpServer SSH asset"),
+                l.t("JumpServer SSH 终端", "JumpServer SSH terminal"),
             ),
         ];
         egui::ComboBox::from_id_salt("mode")
@@ -400,29 +401,52 @@ impl Desk {
         }
         if before.0.host != self.conn.host || mode != self.conn.mode {
             if self.assets.selected.is_some() {
-                self.conn.login.clear();
+                self.conn.asset.clear();
+                self.conn.asset_name.clear();
+                self.conn.account.clear();
             }
             self.assets = assets::Browser::default();
         }
         if js {
-            if primary(ui, l.t("浏览 / 搜索我的资产", "Browse my assets")) {
-                self.assets.show(&self.conn.host, &self.conn.login);
-            }
             field(
                 ui,
-                l.t("完整资产登录名", "Asset login"),
-                &mut self.conn.login,
-                l.t("用户@账号@资产", "user@account@asset"),
+                l.t("JumpServer 用户名", "JumpServer username"),
+                &mut self.conn.user,
+                "admin",
             );
-            if before.0.login != self.conn.login {
+            field(
+                ui,
+                l.t("目标资产 · 地址或名称", "Target asset · address or name"),
+                &mut self.conn.asset,
+                "10.0.0.10 / db-01",
+            );
+            field(
+                ui,
+                l.t("资产账号（可选）", "Asset account (optional)"),
+                &mut self.conn.account,
+                l.t("留空选第一项", "First if blank"),
+            );
+            if primary(ui, l.t("浏览 / 搜索我的资产", "Browse my assets")) {
+                self.assets
+                    .show(&self.conn.host, &self.conn.user, &self.conn.account);
+            }
+            // asset_name only disambiguates a browser-selected asset; hand edits drop it.
+            if before.0.asset != self.conn.asset || before.0.user != self.conn.user {
+                self.conn.asset_name.clear();
+            }
+            if before.0.user != self.conn.user
+                || before.0.asset != self.conn.asset
+                || before.0.asset_name != self.conn.asset_name
+                || before.0.account != self.conn.account
+            {
                 self.assets.selected = None;
             }
             if let Some(asset) = &self.assets.selected {
                 ui.colored_label(accent(ui), asset);
             }
             ui.weak(l.t(
-                "格式：堡垒机用户@资产账号@资产，可浏览选择。",
-                "Format: JumpServer user@asset account@asset, or browse.",
+                "登录后由 Opt> 文本菜单自动搜索并选择资产、协议和账号，再进入目标 shell 执行命令。",
+                "Signs in, selects the asset, protocol and account in the Opt> text menu, then runs commands in the proxied shell.",
             ));
         } else {
             field(
@@ -489,8 +513,8 @@ impl Desk {
                 );
                 if js {
                     ui.weak(l.t(
-                        "留空时连接时弹窗输入密码，并交互输入 OTP / 验证码；均不保存。",
-                        "Leave blank to enter the password and OTP in prompts when connecting. Never saved.",
+                        "留空时弹窗输入密码和 OTP / 验证码，随后自动在 JumpServer 菜单选择资产；均不保存。",
+                        "Leave blank to enter the password and OTP in prompts, then select the asset in JumpServer's menu. Never saved.",
                     ));
                 } else {
                     ui.weak(l.t(
@@ -1074,11 +1098,15 @@ impl eframe::App for Desk {
                             .id_salt("asset-browser")
                             .show(ui, |ui| self.assets.ui(ui, l))
                             .inner;
-                        if let Some(login) = choice {
-                            if self.conn.login.split('@').next() != login.split('@').next() {
+                        if let Some(choice) = choice {
+                            if self.conn.user != choice.user {
                                 self.password = Default::default();
                             }
-                            self.conn.login = login;
+                            self.conn.user = choice.user;
+                            self.conn.asset = choice.asset;
+                            self.conn.asset_name = choice.name;
+                            self.conn.account = choice.account;
+                            self.conn.login.clear();
                             self.sessions.changed();
                             self.clear();
                             self.view = 0;
@@ -1109,8 +1137,8 @@ impl eframe::App for Desk {
                             ui,
                             t,
                             l.t(
-                                "正在执行已确认的命令… 如有密码 / OTP 弹窗请完成验证",
-                                "Running confirmed command… Complete any password / OTP prompt",
+                                "正在连接 JumpServer 并执行命令… 如有密码 / OTP 弹窗请完成验证",
+                                "Connecting to JumpServer and running the command… Complete any password / OTP prompt",
                             ),
                         );
                         return;
@@ -1118,7 +1146,20 @@ impl eframe::App for Desk {
                     if let Some((task, req)) = &self.pending {
                         let mut show_full = self.show_full;
                         ui.heading(l.t("执行前确认", "Review command"));
-                        if let Some(asset) = &self.assets.selected {
+                        if self.conn.mode == Mode::JumpServer {
+                            let target = if self.conn.account.trim().is_empty() {
+                                format!("{} → {}", self.conn.user, self.conn.asset)
+                            } else {
+                                format!(
+                                    "{} → {}@{}",
+                                    self.conn.user, self.conn.asset, self.conn.account
+                                )
+                            };
+                            ui.strong(target);
+                            if let Some(asset) = &self.assets.selected {
+                                ui.weak(asset);
+                            }
+                        } else if let Some(asset) = &self.assets.selected {
                             ui.strong(asset);
                         }
                         ui.label(match task {

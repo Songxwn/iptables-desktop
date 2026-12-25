@@ -23,9 +23,26 @@ pub struct Connection {
     pub user: String,
     pub port: String,
     pub proxy: String,
+    /// Legacy direct asset login saved by v0.13 and earlier; migrated to asset/account.
     pub login: String,
     pub auth: Auth,
     pub key: String,
+    /// JumpServer terminal flow: asset address/name searched in the Opt> menu.
+    #[serde(default)]
+    pub asset: String,
+    /// Optional asset name saved from the asset browser to disambiguate a shared address.
+    #[serde(default)]
+    pub asset_name: String,
+    /// Optional asset account username/name selected in the Account> menu.
+    #[serde(default)]
+    pub account: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct JumpTarget {
+    pub asset: String,
+    pub asset_name: String,
+    pub account: String,
 }
 
 pub struct Request {
@@ -34,6 +51,7 @@ pub struct Request {
     script: String,
     interactive: bool,
     jumpserver: bool,
+    jump_target: Option<JumpTarget>,
 }
 
 impl Connection {
@@ -44,29 +62,67 @@ impl Connection {
                 && s.chars()
                     .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c) || extra.contains(c))
         };
-        let user = if self.mode == Mode::JumpServer {
-            &self.login
-        } else {
-            &self.user
-        };
-        if !valid(&self.host, ":") || !valid(user, "@:+") {
+        let js = self.mode == Mode::JumpServer;
+        if !valid(&self.host, ":") {
+            return Err("请检查主机名和 SSH 登录名".into());
+        }
+        if js {
+            // Never let the gateway username contain direct-login separators.
+            let ok = !self.user.is_empty()
+                && !self.user.starts_with('-')
+                && self
+                    .user
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c));
+            if !ok {
+                return Err("请检查 JumpServer 用户名（不能包含 @ 或 #）".into());
+            }
+        } else if !valid(&self.user, "@:+") {
             return Err("请检查主机名和 SSH 登录名".into());
         }
         if self.port.parse::<u16>().unwrap_or(0) == 0 {
             return Err("端口应为 1–65535".into());
         }
-        let mut args: Vec<String> = [
-            "-T",
-            "-n",
-            "-oStrictHostKeyChecking=yes",
-            "-oConnectTimeout=12",
-            "-oServerAliveInterval=10",
-            "-oServerAliveCountMax=2",
-            "-p",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect();
+        let jump_target = if js {
+            let asset = self.asset.trim().trim_start_matches('/').trim();
+            if asset.is_empty() {
+                return Err("请填写要在 JumpServer 终端选择的资产（地址或名称）".into());
+            }
+            if asset.chars().any(char::is_control)
+                || self.asset_name.chars().any(char::is_control)
+                || self.account.chars().any(char::is_control)
+            {
+                return Err("资产或账号不能包含控制字符".into());
+            }
+            Some(JumpTarget {
+                asset: asset.to_owned(),
+                asset_name: self.asset_name.trim().to_owned(),
+                account: self.account.trim().to_owned(),
+            })
+        } else {
+            None
+        };
+        let mut args: Vec<String> = Vec::new();
+        if js {
+            // JumpServer's interactive Opt> menu needs a remote PTY and no stdin redirect.
+            args.push("-tt".into());
+        } else {
+            args.extend(["-T".into(), "-n".into()]);
+        }
+        args.extend(
+            [
+                "-oStrictHostKeyChecking=yes",
+                "-oConnectTimeout=12",
+                "-oServerAliveInterval=10",
+                "-oServerAliveCountMax=2",
+                // Disable the local ~ escape filter; menu input and scripts must go through verbatim.
+                "-e",
+                "none",
+                "-p",
+            ]
+            .into_iter()
+            .map(String::from),
+        );
         args.push(self.port.clone());
         match self.auth {
             Auth::Agent => args.push("-oBatchMode=yes".into()),
@@ -89,9 +145,15 @@ impl Connection {
                 {
                     return Err("请选择有效的私钥文件（绝对路径）".into());
                 }
+                // JumpServer may require an OTP/login confirmation after the key.
+                let preferred = if js {
+                    "publickey,keyboard-interactive"
+                } else {
+                    "publickey"
+                };
                 args.extend([
                     "-oBatchMode=no".into(),
-                    "-oPreferredAuthentications=publickey".into(),
+                    format!("-oPreferredAuthentications={preferred}"),
                     "-oPubkeyAuthentication=yes".into(),
                     "-oIdentitiesOnly=yes".into(),
                     "-oIdentityAgent=none".into(),
@@ -109,7 +171,7 @@ impl Connection {
             }
             args.extend(["-J".into(), self.proxy.clone()]);
         }
-        args.extend(["-l".into(), user.clone(), self.host.clone()]);
+        args.extend(["-l".into(), self.user.clone(), self.host.clone()]);
         // A single privilege boundary covers pipelines, redirections and shell builtins too.
         let script = format!("export PATH=/usr/sbin:/usr/bin:/sbin:/bin\n{script}");
         let command = format!("sudo -n /bin/sh -ec {}", shell_words::quote(&script));
@@ -118,7 +180,8 @@ impl Connection {
             command,
             script,
             interactive: self.auth != Auth::Agent,
-            jumpserver: self.mode == Mode::JumpServer,
+            jumpserver: js,
+            jump_target,
         })
     }
 }
@@ -147,22 +210,30 @@ impl Request {
     }
 
     pub fn run(self, password: zeroize::Zeroizing<String>) -> Result<std::process::Output, String> {
+        let Request {
+            args,
+            command,
+            interactive,
+            jumpserver,
+            jump_target,
+            ..
+        } = self;
         let mut ssh = Command::new("ssh");
         ssh.env_remove("NAT_DESK_CHANNEL")
             .env_remove("NAT_DESK_PROXY")
             .env_remove("NAT_DESK_TARGET")
             .env_remove("NAT_DESK_JUMPSERVER");
-        if self.jumpserver {
+        if jumpserver {
             ssh.env("NAT_DESK_JUMPSERVER", "1");
         }
-        let _delivery = if !password.is_empty() && self.interactive {
-            if self.args.iter().any(|a| a == "-J") {
+        let _delivery = if !password.is_empty() && interactive {
+            if args.iter().any(|a| a == "-J") {
                 ssh.env("NAT_DESK_PROXY", "1");
             }
-            let n = self.args.len();
+            let n = args.len();
             ssh.env(
                 "NAT_DESK_TARGET",
-                format!("{}@{}", self.args[n - 2], self.args[n - 1]),
+                format!("{}@{}", args[n - 2], args[n - 1]),
             );
             Some(
                 crate::askpass::offer(&mut ssh, password)
@@ -171,7 +242,7 @@ impl Request {
         } else {
             None
         };
-        if self.interactive {
+        if interactive {
             let exe = std::env::current_exe().map_err(|e| format!("无法运行 OpenSSH：{e}"))?;
             ssh.env("SSH_ASKPASS", exe)
                 .env("SSH_ASKPASS_REQUIRE", "force")
@@ -183,8 +254,12 @@ impl Request {
             use std::os::windows::process::CommandExt;
             ssh.creation_flags(0x08000000);
         }
-        ssh.args(self.args)
-            .arg(self.command)
+        ssh.args(args);
+        if let Some(target) = jump_target {
+            // No remote command: KoKo starts the interactive menu and then proxies the shell.
+            return crate::jumpserver::run(ssh, &command, &target);
+        }
+        ssh.arg(command)
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("无法运行 OpenSSH：{e}"))
@@ -205,9 +280,10 @@ mod tests {
                 mode,
                 host: "example.org".into(),
                 port: "2222".into(),
-                login: "alice@ops@asset".into(),
                 user: "ops".into(),
                 proxy: "user@jump".into(),
+                asset: "10.0.0.5".into(),
+                account: "root".into(),
                 ..Default::default()
             };
             let script = rules::read("nat");
@@ -243,24 +319,39 @@ mod tests {
     }
 
     #[test]
-    fn jumpserver_custom_port_uses_interactive_password_and_otp() {
+    fn jumpserver_terminal_uses_menu_target_and_custom_port() {
         let conn = Connection {
             mode: Mode::JumpServer,
             host: "jms.example.com".into(),
             port: "2202".into(),
-            login: "alice@ops@12345678-1234-1234-1234-123456789abc".into(),
+            user: "alice".into(),
+            asset: "/10.0.0.5".into(),
+            asset_name: "db".into(),
+            account: "root".into(),
             auth: Auth::Password,
             ..Default::default()
         };
         let req = conn.request(rules::read("nat")).unwrap();
         assert!(req.interactive && req.jumpserver);
+        assert_eq!(
+            req.jump_target,
+            Some(JumpTarget {
+                asset: "10.0.0.5".into(),
+                asset_name: "db".into(),
+                account: "root".into(),
+            })
+        );
+        // The standard SSH terminal flow needs a PTY, no stdin redirect and no remote command.
+        assert!(req.args.iter().any(|arg| arg == "-tt"));
+        assert!(!req.args.iter().any(|arg| arg == "-T" || arg == "-n"));
         assert!(req
             .args
             .windows(2)
             .any(|pair| pair[0] == "-p" && pair[1] == "2202"));
-        assert!(req.args.windows(2).any(|pair| {
-            pair[0] == "-l" && pair[1] == "alice@ops@12345678-1234-1234-1234-123456789abc"
-        }));
+        assert!(req
+            .args
+            .windows(2)
+            .any(|pair| pair[0] == "-l" && pair[1] == "alice"));
         for option in [
             "-oBatchMode=no",
             "-oPreferredAuthentications=keyboard-interactive,password",
@@ -270,6 +361,17 @@ mod tests {
         ] {
             assert!(req.args.iter().any(|arg| arg == option), "{option}");
         }
+        // The menu handles direct-login separators itself, so never put them in the username.
+        let direct = Connection {
+            user: "alice@ops@10.0.0.5".into(),
+            ..conn.clone()
+        };
+        assert!(direct.request(rules::read("nat")).is_err());
+        let no_asset = Connection {
+            asset: " ".into(),
+            ..conn.clone()
+        };
+        assert!(no_asset.request(rules::read("nat")).is_err());
         // An invalid custom port must never fall back to 22 or 2222.
         let invalid = Connection {
             port: "70000".into(),
@@ -278,7 +380,7 @@ mod tests {
         assert!(invalid.request(rules::read("nat")).is_err());
         let agent = Connection {
             auth: Auth::Agent,
-            ..conn
+            ..conn.clone()
         };
         let non_interactive = agent.request(rules::read("nat")).unwrap();
         assert!(!non_interactive.interactive);
@@ -286,6 +388,20 @@ mod tests {
             .args
             .iter()
             .any(|arg| arg == "-oBatchMode=yes"));
+        // A JumpServer key login may still need keyboard-interactive OTP/login confirmation.
+        let key = Connection {
+            auth: Auth::Key,
+            key: std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            ..conn
+        };
+        let key_req = key.request(rules::read("nat")).unwrap();
+        assert!(key_req
+            .args
+            .iter()
+            .any(|arg| arg == "-oPreferredAuthentications=publickey,keyboard-interactive"));
     }
 
     #[test]

@@ -17,24 +17,39 @@ struct Asset {
     is_active: Option<bool>,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Choice {
+    pub user: String,
+    pub account: String,
+    /// Asset address (or name when no address is set), searched in JumpServer's Opt> menu.
+    pub asset: String,
+    /// Asset name kept to disambiguate assets that share one address.
+    pub name: String,
+}
+
 impl Asset {
-    fn login(&self, user: &str, account: &str) -> Option<String> {
+    fn choice(&self, user: &str, account: &str) -> Option<Choice> {
         let valid = |s: &str| {
             !s.is_empty()
                 && !s.starts_with('-')
                 && s.chars()
                     .all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))
         };
-        let uuid = self.id.len() == 36
-            && self.id.bytes().enumerate().all(|(i, b)| {
-                if matches!(i, 8 | 13 | 18 | 23) {
-                    b == b'-'
-                } else {
-                    b.is_ascii_hexdigit()
-                }
-            });
-        (self.is_active != Some(false) && uuid && valid(user) && valid(account))
-            .then(|| format!("{user}@{account}@{}", self.id))
+        let address = self.address.trim();
+        let name = self.name.trim();
+        let asset = if address.is_empty() { name } else { address };
+        let usable = |s: &str| !s.is_empty() && !s.chars().any(char::is_control);
+        (self.is_active != Some(false)
+            && valid(user)
+            && valid(account)
+            && usable(asset)
+            && usable(name))
+        .then(|| Choice {
+            user: user.to_string(),
+            account: account.to_string(),
+            asset: asset.to_string(),
+            name: name.to_string(),
+        })
     }
 }
 
@@ -188,7 +203,7 @@ pub struct Browser {
 }
 
 impl Browser {
-    pub fn show(&mut self, host: &str, login: &str) {
+    pub fn show(&mut self, host: &str, user: &str, account: &str) {
         self.open = true;
         if self.base.is_empty() && !host.is_empty() {
             self.base = if host.contains(':') {
@@ -197,10 +212,8 @@ impl Browser {
                 format!("https://{host}")
             };
         }
-        if let [user, account, _] = login.split('@').collect::<Vec<_>>().as_slice() {
-            self.user = user.to_string();
-            self.account = account.to_string();
-        }
+        self.user = user.to_string();
+        self.account = account.to_string();
     }
 
     fn load(&mut self, ui: &Ui, offset: usize) {
@@ -227,7 +240,7 @@ impl Browser {
         });
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, l: Preferences) -> Option<String> {
+    pub fn ui(&mut self, ui: &mut Ui, l: Preferences) -> Option<Choice> {
         if let Some(rx) = &self.waiting {
             let result = match rx.try_recv() {
                 Ok(r) => Some(r),
@@ -409,19 +422,22 @@ impl Browser {
                             }
                             ui.end_row();
                             for row in &page.rows {
-                                let login = row.login(self.user.trim(), self.account.trim());
+                                let choice = row.choice(self.user.trim(), self.account.trim());
                                 let label = if row.is_active == Some(false) {
                                     l.t("已停用", "Inactive")
                                 } else {
                                     l.t("选择", "Select")
                                 };
                                 if ui
-                                    .add_enabled(login.is_some(), egui::Button::new(label))
+                                    .add_enabled(choice.is_some(), egui::Button::new(label))
                                     .clicked()
                                 {
-                                    chosen = login;
-                                    self.selected = Some(format!("{} · {}", row.name, row.address));
-                                    self.open = false;
+                                    if let Some(choice) = choice {
+                                        self.selected =
+                                            Some(format!("{} · {}", row.name, row.address));
+                                        self.open = false;
+                                        chosen = Some(choice);
+                                    }
                                 }
                                 ui.label(&row.name).on_hover_text(&row.id);
                                 ui.monospace(&row.address);
@@ -462,17 +478,24 @@ mod tests {
     }
 
     #[test]
-    fn permed_assets_and_uuid_selection() {
+    fn permed_assets_fill_menu_target_and_account() {
         let page=Page::parse(br#"{"count":51,"next":"https://other.invalid/", "results":[{"id":"12345678-1234-1234-1234-123456789abc","name":"db","address":"10.0.0.1","is_active":true,"platform":{"name":"Linux"},"comment":null}]}"#,0).unwrap();
         assert!(page.next);
         assert_eq!(
-            page.rows[0].login("alice", "ops").unwrap(),
-            "alice@ops@12345678-1234-1234-1234-123456789abc"
+            page.rows[0].choice("alice", "ops").unwrap(),
+            Choice {
+                user: "alice".into(),
+                account: "ops".into(),
+                asset: "10.0.0.1".into(),
+                name: "db".into(),
+            }
         );
-        assert!(page.rows[0].login("alice", "ops@other").is_none());
-        let flat=Page::parse(br#"[{"id":"12345678-1234-1234-1234-123456789abc","name":"db","address":"10.0.0.1","is_active":false}]"#,0).unwrap();
+        assert!(page.rows[0].choice("alice", "ops@other").is_none());
+        let flat=Page::parse(br#"[{"id":"1","name":"db","address":"","is_active":false},{"id":"2","name":"db","address":"","is_active":true}]"#,0).unwrap();
         assert!(!flat.next);
-        assert!(flat.rows[0].login("alice", "ops").is_none());
+        assert!(flat.rows[0].choice("alice", "ops").is_none());
+        // Assets without an address can still be searched by name in the Opt> menu.
+        assert_eq!(flat.rows[1].choice("alice", "ops").unwrap().asset, "db");
         assert!(Page::parse(br#"{"detail":"permission denied"}"#, 0).is_err());
     }
 }

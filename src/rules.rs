@@ -67,7 +67,7 @@ pub fn split_read(text: &str) -> Result<(Option<System>, &str), String> {
         "NAT-DESK:debian" => Some(System::Debian),
         "NAT-DESK:centos" => Some(System::CentOS),
         "NAT-DESK:unknown" => None,
-        _ => return Err("输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 直连设置".into()),
+        _ => return Err("输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 菜单设置".into()),
     };
     Ok((system, rules))
 }
@@ -107,7 +107,7 @@ pub fn parse(text: &str) -> Result<(Vec<String>, Vec<Rule>), String> {
         let op = parts.next().unwrap_or_default();
         let chain = parts
             .next()
-            .ok_or("输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 直连设置")?;
+            .ok_or("输出不是 iptables -S 格式，请检查 SSH 横幅或 JumpServer 菜单设置")?;
         if matches!(op, "-P" | "-N") {
             chains.push(chain.to_owned());
             continue;
