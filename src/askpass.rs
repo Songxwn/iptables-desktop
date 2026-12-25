@@ -410,7 +410,8 @@ mod tests {
             target,
             true
         ));
-        assert!(!inline_allowed(
+        // Without ProxyJump the only SSH server is the target, so its prompt may use the secret.
+        assert!(inline_allowed(
             Kind::Password,
             bastion_prompt,
             target,
