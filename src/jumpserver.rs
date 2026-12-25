@@ -753,7 +753,8 @@ mod tests {
         assert_eq!(choose_asset(wide, &target).as_deref(), Some("2"));
         let only_address = JumpTarget {
             asset: "10.0.0.5".into(),
-            ..target.clone()
+            asset_name: String::new(),
+            account: String::new(),
         };
         assert_eq!(choose_asset(wide, &only_address).as_deref(), Some("1"));
 
