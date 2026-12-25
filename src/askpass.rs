@@ -12,6 +12,93 @@ use zeroize::Zeroizing;
 
 type Reply = Arc<Mutex<Option<Zeroizing<String>>>>;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Password,
+    Passphrase,
+    Otp,
+    Other,
+}
+
+// Only a prompt that asks for a password (and nothing else) may consume the sidebar secret.
+// OTP/MFA prompts and combined password+OTP prompts always open their own input window.
+fn classify(prompt: &str) -> Kind {
+    let text = prompt.to_ascii_lowercase();
+    let one_time_password = [
+        "one-time password",
+        "one time password",
+        "otp password",
+        "dynamic password",
+        "dynamic code",
+        "一次性密码",
+        "动态口令",
+        "动态密码",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle));
+    let otp = one_time_password
+        || [
+            "otp",
+            "mfa",
+            "totp",
+            "2fa",
+            "two-factor",
+            "two factor",
+            "two-step",
+            "two step",
+            "multi-factor",
+            "multifactor",
+            "verification code",
+            "verify code",
+            "security code",
+            "passcode",
+            "authenticator",
+            "one-time",
+            "one time",
+            "token",
+            "动态口令",
+            "动态密码",
+            "验证码",
+            "校验码",
+            "二次验证",
+            "双因子",
+            "双因素",
+            "令牌",
+            "一次性",
+        ]
+        .iter()
+        .any(|needle| text.contains(needle));
+    let passphrase = ["passphrase", "私钥口令", "私钥密码"]
+        .iter()
+        .any(|needle| text.contains(needle));
+    let password = ["password", "passwd", "密码", "口令"]
+        .iter()
+        .any(|needle| text.contains(needle));
+    if otp && password && !one_time_password {
+        Kind::Other
+    } else if otp {
+        Kind::Otp
+    } else if passphrase {
+        Kind::Passphrase
+    } else if password {
+        Kind::Password
+    } else {
+        Kind::Other
+    }
+}
+
+// ProxyJump may first ask for the intermediate bastion. Never send the target secret there.
+// OpenSSH uses "user@host's password:" for password auth and "(user@host) prompt" for kbdint.
+fn inline_allowed(kind: Kind, prompt: &str, target: &str, proxy: bool) -> bool {
+    if kind != Kind::Password {
+        return false;
+    }
+    !proxy
+        || (!target.is_empty()
+            && (prompt.starts_with(&format!("{target}'s "))
+                || prompt.starts_with(&format!("({target}) "))))
+}
+
 // One-use, per-command channel. Only the random ticket travels in the SSH environment.
 pub struct Delivery {
     stop: std::sync::mpsc::Sender<()>,
@@ -79,6 +166,8 @@ fn receive(channel: &str) -> Option<Zeroizing<String>> {
 struct Prompt {
     prefs: Preferences,
     message: String,
+    kind: Kind,
+    jumpserver: bool,
     secret: Zeroizing<String>,
     reply: Reply,
     focus: bool,
@@ -87,6 +176,29 @@ struct Prompt {
 impl eframe::App for Prompt {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let l = self.prefs;
+        let heading = match (self.kind, self.jumpserver) {
+            (Kind::Otp, _) => l.t("输入动态口令 / OTP", "Enter OTP"),
+            (Kind::Password, true) => l.t("输入 JumpServer 密码", "Enter JumpServer password"),
+            (Kind::Password, false) => l.t("输入 SSH 密码", "Enter SSH password"),
+            (Kind::Passphrase, _) => l.t("输入私钥口令", "Enter key passphrase"),
+            (Kind::Other, _) => l.t("SSH 身份验证", "SSH authentication"),
+        };
+        let hint = match self.kind {
+            Kind::Otp => l.t("动态口令 / 验证码", "OTP / verification code"),
+            Kind::Password => l.t("登录密码", "Login password"),
+            Kind::Passphrase => l.t("私钥口令", "Key passphrase"),
+            Kind::Other => l.t("按上方提示输入", "Enter the requested value"),
+        };
+        let note = match self.kind {
+            Kind::Otp => l.t(
+                "仅提交给本次验证，不保存。",
+                "Sent only to this verification. Not saved.",
+            ),
+            _ => l.t(
+                "仅提交给本次 OpenSSH 请求，不保存。",
+                "Sent only to this OpenSSH prompt. Not saved.",
+            ),
+        };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -94,24 +206,24 @@ impl eframe::App for Prompt {
                     .inner_margin(20),
             )
             .show(ctx, |ui| {
-                ui.heading(l.t("SSH 身份验证", "SSH authentication"));
+                ui.heading(heading);
+                if self.jumpserver {
+                    ui.weak(l.t("JumpServer SSH 验证", "JumpServer SSH verification"));
+                }
                 egui::ScrollArea::vertical().max_height(70.).show(ui, |ui| {
                     ui.monospace(&self.message);
                 });
                 let input = ui.add(
                     egui::TextEdit::singleline(&mut *self.secret)
-                        .password(true)
+                        .password(self.kind != Kind::Otp)
                         .desired_width(f32::INFINITY)
-                        .hint_text(l.t("密码或私钥口令", "Password or passphrase")),
+                        .hint_text(hint),
                 );
                 if self.focus {
                     input.request_focus();
                     self.focus = false;
                 }
-                ui.weak(l.t(
-                    "仅提交给本次 OpenSSH 请求，不保存。",
-                    "Sent only to this OpenSSH prompt. Not saved.",
-                ));
+                ui.weak(note);
                 ui.horizontal(|ui| {
                     let cancel = ui.button(l.t("取消", "Cancel")).clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -136,34 +248,42 @@ pub fn run() -> eframe::Result {
     let Some(message) = env::args_os().nth(1) else {
         std::process::exit(1)
     };
-    if let Ok(channel) = env::var("NAT_DESK_CHANNEL") {
-        let prompt = message.to_string_lossy().to_ascii_lowercase();
-        let target = env::var("NAT_DESK_TARGET")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let password_prompt = prompt.trim_end().ends_with("password:");
-        let intended = env::var_os("NAT_DESK_PROXY").is_none()
-            || (!target.is_empty() && prompt.starts_with(&target));
-        if password_prompt && intended {
-            if let Some(secret) = receive(&channel) {
-                return respond(&secret);
+    let message = message.to_string_lossy().into_owned();
+    let kind = classify(&message);
+    if kind == Kind::Password {
+        if let Ok(channel) = env::var("NAT_DESK_CHANNEL") {
+            let target = env::var("NAT_DESK_TARGET")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let proxy = env::var_os("NAT_DESK_PROXY").is_some();
+            if inline_allowed(kind, &message.to_ascii_lowercase(), &target, proxy) {
+                if let Some(secret) = receive(&channel) {
+                    return respond(&secret);
+                }
             }
         }
     }
+    let jumpserver = env::var_os("NAT_DESK_JUMPSERVER").is_some();
     let reply = Reply::default();
     let output = reply.clone();
+    let title = match kind {
+        Kind::Otp => "iptables-config-tool · OTP",
+        Kind::Password => "iptables-config-tool · SSH password",
+        Kind::Passphrase => "iptables-config-tool · SSH key",
+        Kind::Other => "iptables-config-tool · OpenSSH",
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("iptables-config-tool")
             .with_icon(crate::app_icon())
-            .with_inner_size([500., 260.])
-            .with_min_inner_size([410., 260.])
+            .with_inner_size([520., 310.])
+            .with_min_inner_size([430., 280.])
             .with_always_on_top(),
         centered: true,
         ..Default::default()
     };
     eframe::run_native(
-        "iptables-config-tool · OpenSSH",
+        title,
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
@@ -171,7 +291,9 @@ pub fn run() -> eframe::Result {
             prefs.apply(&cc.egui_ctx);
             Ok(Box::new(Prompt {
                 prefs,
-                message: message.to_string_lossy().into_owned(),
+                message,
+                kind,
+                jumpserver,
                 secret: Zeroizing::new(String::new()),
                 reply,
                 focus: true,
@@ -222,5 +344,79 @@ mod tests {
         assert_eq!(receive(channel).unwrap().as_str(), "example");
         drop(delivery);
         assert!(receive(channel).is_none());
+    }
+
+    #[test]
+    fn only_plain_password_prompts_use_the_inline_secret() {
+        for prompt in [
+            "alice@ops@12345678-1234-1234-1234-123456789abc@jms.example.com's password: ",
+            "(alice@ops@12345678-1234-1234-1234-123456789abc@jms.example.com) Password: ",
+            "Password:",
+            "请输入登录密码：",
+            "Enter passwd: ",
+        ] {
+            assert_eq!(classify(prompt), Kind::Password, "{prompt}");
+        }
+        for prompt in [
+            "(alice@ops@12345678-1234-1234-1234-123456789abc@jms.example.com) Verification code: ",
+            "Verification code: ",
+            "MFA token: ",
+            "One-time password: ",
+            "OTP password: ",
+            "Dynamic password: ",
+            "Passcode: ",
+            "动态口令：",
+            "动态密码：",
+            "请输入验证码：",
+            "MFA 验证码: ",
+            "Token: ",
+        ] {
+            assert_eq!(classify(prompt), Kind::Otp, "{prompt}");
+        }
+        for prompt in [
+            "Password + MFA token: ",
+            "Password and verification code: ",
+            "密码 + 验证码：",
+            "Enter PIN: ",
+        ] {
+            assert_ne!(classify(prompt), Kind::Password, "{prompt}");
+        }
+        assert_eq!(
+            classify("Enter passphrase for key '/home/alice/.ssh/id_ed25519': "),
+            Kind::Passphrase
+        );
+        assert_eq!(classify("私钥口令："), Kind::Passphrase);
+        assert_eq!(classify("Enter PIN: "), Kind::Other);
+    }
+
+    #[test]
+    fn proxy_prompts_do_not_receive_the_target_secret() {
+        let target = "ops@db.example.com";
+        let target_prompt = "ops@db.example.com's password: ";
+        let target_kbdint = "(ops@db.example.com) Password: ";
+        let bastion_prompt = "admin@bastion.example.com's password: ";
+        let bastion_kbdint = "(admin@bastion.example.com) Password: ";
+        assert!(inline_allowed(Kind::Password, target_prompt, target, true));
+        assert!(inline_allowed(Kind::Password, target_kbdint, target, true));
+        assert!(!inline_allowed(
+            Kind::Password,
+            bastion_prompt,
+            target,
+            true
+        ));
+        assert!(!inline_allowed(
+            Kind::Password,
+            bastion_kbdint,
+            target,
+            true
+        ));
+        assert!(!inline_allowed(
+            Kind::Password,
+            bastion_prompt,
+            target,
+            false
+        ));
+        assert!(!inline_allowed(Kind::Otp, "OTP: ", target, false));
+        assert!(!inline_allowed(Kind::Otp, target_prompt, target, true));
     }
 }

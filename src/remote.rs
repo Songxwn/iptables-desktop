@@ -33,6 +33,7 @@ pub struct Request {
     command: String,
     script: String,
     interactive: bool,
+    jumpserver: bool,
 }
 
 impl Connection {
@@ -71,11 +72,13 @@ impl Connection {
             Auth::Agent => args.push("-oBatchMode=yes".into()),
             Auth::Password => args.extend([
                 "-oBatchMode=no".into(),
-                "-oPreferredAuthentications=password,keyboard-interactive".into(),
+                // Prefer keyboard-interactive so JumpServer password + OTP rounds stay in askpass.
+                "-oPreferredAuthentications=keyboard-interactive,password".into(),
                 "-oPasswordAuthentication=yes".into(),
-                "-oKbdInteractiveAuthentication=yes".into(),
+                // The older alias is still accepted by current OpenSSH and works on 8.4-8.6 too.
+                "-oChallengeResponseAuthentication=yes".into(),
                 "-oPubkeyAuthentication=no".into(),
-                "-oNumberOfPasswordPrompts=1".into(),
+                "-oNumberOfPasswordPrompts=3".into(),
             ]),
             Auth::Key => {
                 let file = std::path::Path::new(&self.key);
@@ -115,6 +118,7 @@ impl Connection {
             command,
             script,
             interactive: self.auth != Auth::Agent,
+            jumpserver: self.mode == Mode::JumpServer,
         })
     }
 }
@@ -145,7 +149,12 @@ impl Request {
     pub fn run(self, password: zeroize::Zeroizing<String>) -> Result<std::process::Output, String> {
         let mut ssh = Command::new("ssh");
         ssh.env_remove("NAT_DESK_CHANNEL")
-            .env_remove("NAT_DESK_PROXY");
+            .env_remove("NAT_DESK_PROXY")
+            .env_remove("NAT_DESK_TARGET")
+            .env_remove("NAT_DESK_JUMPSERVER");
+        if self.jumpserver {
+            ssh.env("NAT_DESK_JUMPSERVER", "1");
+        }
         let _delivery = if !password.is_empty() && self.interactive {
             if self.args.iter().any(|a| a == "-J") {
                 ssh.env("NAT_DESK_PROXY", "1");
@@ -153,7 +162,7 @@ impl Request {
             let n = self.args.len();
             ssh.env(
                 "NAT_DESK_TARGET",
-                format!("{}@{}'s ", self.args[n - 2], self.args[n - 1]),
+                format!("{}@{}", self.args[n - 2], self.args[n - 1]),
             );
             Some(
                 crate::askpass::offer(&mut ssh, password)
@@ -231,6 +240,52 @@ mod tests {
             assert!(original.full_preview().contains("os="));
             assert!(original.full_preview().contains("iptables -t nat -S"));
         }
+    }
+
+    #[test]
+    fn jumpserver_custom_port_uses_interactive_password_and_otp() {
+        let conn = Connection {
+            mode: Mode::JumpServer,
+            host: "jms.example.com".into(),
+            port: "2202".into(),
+            login: "alice@ops@12345678-1234-1234-1234-123456789abc".into(),
+            auth: Auth::Password,
+            ..Default::default()
+        };
+        let req = conn.request(rules::read("nat")).unwrap();
+        assert!(req.interactive && req.jumpserver);
+        assert!(req
+            .args
+            .windows(2)
+            .any(|pair| pair[0] == "-p" && pair[1] == "2202"));
+        assert!(req.args.windows(2).any(|pair| {
+            pair[0] == "-l" && pair[1] == "alice@ops@12345678-1234-1234-1234-123456789abc"
+        }));
+        for option in [
+            "-oBatchMode=no",
+            "-oPreferredAuthentications=keyboard-interactive,password",
+            "-oChallengeResponseAuthentication=yes",
+            "-oPubkeyAuthentication=no",
+            "-oNumberOfPasswordPrompts=3",
+        ] {
+            assert!(req.args.iter().any(|arg| arg == option), "{option}");
+        }
+        // An invalid custom port must never fall back to 22 or 2222.
+        let invalid = Connection {
+            port: "70000".into(),
+            ..conn.clone()
+        };
+        assert!(invalid.request(rules::read("nat")).is_err());
+        let agent = Connection {
+            auth: Auth::Agent,
+            ..conn
+        };
+        let non_interactive = agent.request(rules::read("nat")).unwrap();
+        assert!(!non_interactive.interactive);
+        assert!(non_interactive
+            .args
+            .iter()
+            .any(|arg| arg == "-oBatchMode=yes"));
     }
 
     #[test]

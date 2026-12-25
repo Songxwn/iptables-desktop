@@ -342,7 +342,7 @@ impl Desk {
             (Mode::Proxy, l.t("SSH 跳板 · ProxyJump", "SSH ProxyJump")),
             (
                 Mode::JumpServer,
-                l.t("JumpServer 资产直连", "JumpServer asset"),
+                l.t("JumpServer SSH 资产直连", "JumpServer SSH asset"),
             ),
         ];
         egui::ComboBox::from_id_salt("mode")
@@ -355,7 +355,18 @@ impl Desk {
             });
         let js = self.conn.mode == Mode::JumpServer;
         if mode != self.conn.mode {
-            self.conn.port = if js { "2222" } else { "22" }.into();
+            // Only move between the default ports; keep a custom SSH port intact.
+            if js && self.conn.port.trim() == "22" {
+                self.conn.port = "2222".into();
+            } else if !js && self.conn.port.trim() == "2222" {
+                self.conn.port = "22".into();
+            } else if self.conn.port.trim().is_empty() {
+                self.conn.port = if js { "2222" } else { "22" }.into();
+            }
+            // JumpServer logins usually combine a password with an OTP.
+            if js && self.conn.auth == Auth::Agent {
+                self.conn.auth = Auth::Password;
+            }
         }
         if self.conn.mode == Mode::Proxy {
             field(
@@ -375,7 +386,18 @@ impl Desk {
             &mut self.conn.host,
             "host.example.com",
         );
-        field(ui, l.t("SSH 端口", "SSH port"), &mut self.conn.port, "22");
+        field(
+            ui,
+            l.t("SSH 端口", "SSH port"),
+            &mut self.conn.port,
+            if js { "2222" } else { "22" },
+        );
+        if js {
+            ui.weak(l.t(
+                "默认 2222，可填写任意自定义端口。",
+                "Default 2222. Any custom SSH port is supported.",
+            ));
+        }
         if before.0.host != self.conn.host || mode != self.conn.mode {
             if self.assets.selected.is_some() {
                 self.conn.login.clear();
@@ -398,6 +420,10 @@ impl Desk {
             if let Some(asset) = &self.assets.selected {
                 ui.colored_label(accent(ui), asset);
             }
+            ui.weak(l.t(
+                "格式：堡垒机用户@资产账号@资产，可浏览选择。",
+                "Format: JumpServer user@asset account@asset, or browse.",
+            ));
         } else {
             field(
                 ui,
@@ -408,12 +434,17 @@ impl Desk {
         }
         ui.separator();
         ui.strong(l.t("SSH 认证方式", "SSH authentication"));
+        let password_label = if js {
+            l.t("密码 + 动态口令 · 交互输入", "Password + OTP · prompt")
+        } else {
+            l.t("密码 / 动态口令 · 交互输入", "Password / OTP · prompt")
+        };
         let methods = [
             (
                 Auth::Agent,
                 l.t("自动 · SSH Agent / 配置", "Auto · SSH Agent / config"),
             ),
-            (Auth::Password, l.t("手动输入密码", "Enter password")),
+            (Auth::Password, password_label),
             (Auth::Key, l.t("私钥文件", "Private key file")),
         ];
         egui::ComboBox::from_id_salt("auth")
@@ -434,22 +465,39 @@ impl Desk {
             self.password = Default::default();
         }
         match self.conn.auth {
-            Auth::Agent => {}
+            Auth::Agent => {
+                if js {
+                    ui.weak(l.t(
+                        "使用密码 / OTP 登录时请选择「密码 + 动态口令」。",
+                        "Choose Password + OTP for password / OTP login.",
+                    ));
+                }
+            }
             Auth::Password => {
                 ui.add(
                     egui::TextEdit::singleline(&mut *self.password)
                         .password(true)
                         .desired_width(218.)
                         .hint_text(if js {
-                            l.t("JumpServer 登录密码", "JumpServer password")
+                            l.t(
+                                "JumpServer 登录密码（可留空）",
+                                "JumpServer password (optional)",
+                            )
                         } else {
-                            l.t("SSH 登录密码", "SSH password")
+                            l.t("SSH 登录密码（可留空）", "SSH password (optional)")
                         }),
                 );
-                ui.weak(l.t(
-                    "仅当前会话使用，留空则连接时询问。",
-                    "Memory only. Leave blank to prompt.",
-                ));
+                if js {
+                    ui.weak(l.t(
+                        "留空时连接时弹窗输入密码，并交互输入 OTP / 验证码；均不保存。",
+                        "Leave blank to enter the password and OTP in prompts when connecting. Never saved.",
+                    ));
+                } else {
+                    ui.weak(l.t(
+                        "仅当前会话使用，留空则连接时询问密码或动态口令。",
+                        "Memory only. Leave blank to be prompted for a password or OTP.",
+                    ));
+                }
             }
             Auth::Key => {
                 if ui
@@ -1060,7 +1108,10 @@ impl eframe::App for Desk {
                         appearance::activity(
                             ui,
                             t,
-                            l.t("正在执行已确认的命令…", "Running confirmed command…"),
+                            l.t(
+                                "正在执行已确认的命令… 如有密码 / OTP 弹窗请完成验证",
+                                "Running confirmed command… Complete any password / OTP prompt",
+                            ),
                         );
                         return;
                     }

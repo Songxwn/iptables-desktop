@@ -37,7 +37,7 @@ Windows 同时提供两种形式：`iptables-config-tool-windows-<架构>-setup.
 The Windows setup `.exe` always shows a destination folder page and defaults to the per-user Programs folder, so no administrator rights are needed. Pick any writable folder. A portable ZIP is published alongside.
 
 1. 先在系统终端确认主机指纹，选择 SSH 认证方式。目标服务器需支持非交互 SSH 命令、POSIX shell、免交互 `sudo -n`、`iptables`、`iptables-save` 及 `sha256sum`。
-2. 选择连接方式：直连填写目标主机、端口和用户；标准跳板额外填写 `user@bastion:22`，使用 OpenSSH `-J`；JumpServer 填写网关、端口（默认 2222）和管理员提供的完整资产直连登录名，如 `用户@账号@资产`。网关必须允许 SSH exec 并透传标准输出和退出码，交互菜单、动态口令提示和强制 PTY 模式不适用。
+2. 选择连接方式：直连填写目标主机、端口和用户；标准跳板额外填写 `user@bastion:22`，使用 OpenSSH `-J`；JumpServer 填写网关、自定义端口（默认 2222）和管理员提供的完整资产直连登录名，如 `用户@账号@资产`。JumpServer 会自动选择「密码 + 动态口令 · 交互输入」，连接时依次弹窗询问密码和 OTP / 验证码。网关必须允许 SSH exec 并透传标准输出和退出码；交互式资产菜单和强制 PTY 模式仍不适用。
 3. 点击「读取规则 / 刷新」，执行前确认默认只列出将在远程服务器上以 sudo 执行的 `iptables` 命令；系统识别、快照校验和文件写入等辅助步骤可用「显示完整脚本」展开。确认后才发起 SSH 请求。每次操作使用独立连接。可复制该服务器命令自行核查。
 4. 按动作筛选，或搜索链名、地址、端口和备注。新增 SNAT 默认追加到 POSTROUTING，DNAT 默认追加到 PREROUTING。匹配端口范围用 `8000:8010`，转换地址可用 `192.0.2.10:8080`。复杂规则以参数方式编辑，保留扩展选项。自定义编辑只填写链名之后的参数，无需输入命令前缀。
 5. 修改使用原链中的真实序号（`-R`）。删除采用**完整规则精确匹配**（`iptables -D 链 完整规则参数`），不再按序号删除，避免列表过期或顺序变化时误删相邻规则。快照校验与修改作为同一批命令执行；若远端当前表与上次读取不符，会停止并提示刷新。校验与操作之间并非原子事务，应避免同时用其他工具修改。已有完全相同的重复规则时，iptables 会删除第一个匹配项。执行后重新读取核对。
@@ -80,24 +80,24 @@ Name the connection and select **Save session**. Use **Open saved session** to r
 
 ## SSH 认证 / SSH authentication
 
-SSH 直连、JumpServer 资产直连及 ProxyJump 最终目标均支持以下选项：
+SSH 直连、JumpServer SSH 资产直连及 ProxyJump 最终目标均支持以下选项：
 
 - **自动 / Auto**：使用现有 OpenSSH 配置、默认密钥或 SSH Agent，保持非交互模式。
-- **手动输入密码 / Enter password**：直接在侧栏输入目标主机或 JumpServer 用户密码，当前连接配置下可复用。留空时由 OpenSSH 请求弹窗。密码通过一次性本机回环通道交给认证助手。切换会话或更改连接信息后需重新输入。
+- **密码 / 动态口令 · 交互输入 / Password / OTP · prompt**：JumpServer 模式下显示为「密码 + 动态口令 · 交互输入」，从「自动」切换到 JumpServer 时会自动选中。侧栏登录密码可选：填写后仅交给首个明确的密码提示；留空则密码也会弹窗询问。OpenSSH 优先使用 keyboard-interactive，按服务器要求逐个弹窗询问密码、OTP / MFA / 验证码等，每次提示使用独立的置顶输入窗口。OTP 始终在弹窗中输入，不写入侧栏、命令、环境变量或会话文件；侧栏密码也不会提交给 OTP 或「密码 + OTP」组合提示。切换会话或更改连接信息后需重新输入。
 - **私钥文件 / Private key file**：使用文件选择器选择本机 OpenSSH 支持的私钥（非 `.pub`），也可输入绝对路径。加密私钥按提示输入口令。JumpServer 模式使用堡垒机账号绑定的密钥。
 
-密码框使用 OpenSSH 的 `SSH_ASKPASS_REQUIRE=force`（建议本机 OpenSSH 8.4+），通过进程管道返回一次性输入，不将密码或口令写入命令、环境变量或配置文件。SSH 登录密码不用于 sudo，也不代替资产查询 API 令牌。ProxyJump 的中间跳板可单独在 `~/.ssh/config` 配置。首次使用请在系统终端验证目标和跳板指纹。
+弹窗使用 OpenSSH 的 `SSH_ASKPASS_REQUIRE=force`（建议本机 OpenSSH 8.4+），通过进程管道返回一次性输入，不将密码、OTP 或口令写入命令、环境变量或配置文件。主机指纹确认不会交给密码弹窗：`StrictHostKeyChecking=yes` 只接受 `known_hosts` 中已有的记录。SSH 登录密码不用于 sudo，也不代替资产查询 API 令牌。ProxyJump 的中间跳板不会收到目标主机的侧栏密码，可单独在 `~/.ssh/config` 配置。首次使用请在系统终端验证目标和跳板指纹。
 
-Enter a password directly in the sidebar or leave it blank to prompt. The private key chooser opens in the previous key directory or your `.ssh` directory when available. Encrypted keys prompt for their passphrase. Each operation opens a new connection. The SSH login is separate from JumpServer API access and remote `sudo -n`.
+Choose **Password / OTP · prompt** for JumpServer password + OTP logins. The sidebar password is optional; when blank, each password / OTP / MFA prompt opens its own always-on-top window. Only a plain password prompt can use the one-use sidebar secret. OTP and combined prompts are always entered interactively and never saved. Each operation opens a new connection. The SSH login is separate from JumpServer API access and remote `sudo -n`.
 
 ## JumpServer 4.0+ 我的资产 / My assets
 
-1. 选择 **JumpServer 资产直连**，填写 SSH 网关和端口（通常为 2222），点击「浏览 / 搜索我的资产」。
+1. 选择 **JumpServer SSH 资产直连**，填写 SSH 网关和自定义端口（默认 2222，可改为实际端口），确认认证方式为「密码 + 动态口令 · 交互输入」，再点击「浏览 / 搜索我的资产」。
 2. 确认 Web 站点的 HTTPS 地址（如 `https://jms.example.com`，可含代理前缀，无需添加 `/api/v1`）。Web 入口可以与 SSH 网关不同。填写当前用户的 API 令牌，私有令牌选 `Token`，临时访问令牌选 `Bearer`，仅填令牌值。多组织环境可填写组织 UUID。令牌仅在内存使用，可点击「清除令牌和列表」。更改站点后需重新填写令牌。
 3. 点击「查询授权资产」列出当前用户可见的资产。关键词支持名称、地址、备注，回车搜索，按页获取结果。资产查询通过 HTTPS GET `/api/v1/perms/users/self/assets/` 完成，需要“我的资产”权限，不使用管理员全量资产接口。证书需被本机信任。
-4. 输入 JumpServer 用户名和已授权的目标 Linux 账号，选择资产后自动生成 `用户@账号@资产UUID`，防止同名、同地址资产混淆。列表包含其他协议的资产，请选择可通过 SSH 连接的主机。点击「读取规则」预览并确认命令后才发起 SSH 操作。API 令牌不用于 SSH 登录。
+4. 输入 JumpServer 用户名和已授权的目标 Linux 账号，选择资产后自动生成 `用户@账号@资产UUID`，防止同名、同地址资产混淆。列表包含其他协议的资产，请选择可通过 SSH 连接的主机。点击「读取规则」预览并确认命令后才发起 SSH 操作。连接时会按 JumpServer 要求弹窗输入密码和 OTP / 验证码，可先留空侧栏密码。API 令牌不用于 SSH 登录，OTP 也不会保存。
 
-Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and supply a personal Token or temporary Bearer token. Leave search blank to list authorized assets, or search by name, address or comment. Enter the JumpServer user and authorized SSH account to select an asset by UUID. SSH authentication is separate.
+Select **JumpServer SSH asset**, enter the SSH gateway and any custom port (default 2222), confirm **Password + OTP · prompt**, then open **Browse my assets**. Verify the HTTPS web URL and supply a personal Token or temporary Bearer token. Leave search blank to list authorized assets, or search by name, address or comment. Enter the JumpServer user and authorized SSH account to select an asset by UUID. When connecting, enter the password and OTP in the separate prompt windows. SSH authentication is separate from the API token.
 
 ## 远端 Linux 兼容性 / Remote hosts
 
@@ -114,10 +114,10 @@ Select **JumpServer asset → Browse my assets**, verify the HTTPS web URL and s
 
 工作流 `.github/workflows/release.yml` 在 main 推送、PR、手动触发和 `v*` 标签时构建 Windows 与 Linux 的 AMD64 / ARM64 版本。CI 从固定提交下载并校验 Noto Sans SC 字体，编译时嵌入，发布包附带 SIL OFL 许可。Linux AMD64 作业运行 Rust 测试。各包可从 Actions 下载；四个作业都成功后，版本标签触发 GitHub Release，附 `SHA256SUMS.txt`。
 
-发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.12.0 为例）：
+发布新版本时先更新版本号并提交，再在仓库根目录执行（以下以 v0.13.0 为例）：
 
 ```powershell
 git push origin main
-git tag v0.12.0
-git push origin v0.12.0
+git tag v0.13.0
+git push origin v0.13.0
 ```
